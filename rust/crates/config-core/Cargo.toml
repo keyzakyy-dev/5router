@@ -1,0 +1,8 @@
+[package]
+name = "config-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+regex = { workspace = true }

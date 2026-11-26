@@ -1,0 +1,11 @@
+[package]
+name = "kiro-models-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+config-core = { path = "../config-core" }

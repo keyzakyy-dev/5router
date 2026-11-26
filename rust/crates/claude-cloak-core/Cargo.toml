@@ -1,0 +1,10 @@
+[package]
+name = "claude-cloak-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+schema-translator = { path = "../schema-translator" }

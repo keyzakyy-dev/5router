@@ -1,0 +1,16 @@
+[request]
+method = "POST"
+path = "/v1/chat/completions"
+body = '{"model":"spike/spike-model","messages":[{"role":"user","content":"ping"}],"stream":false}'
+
+[request.headers]
+Authorization = "Bearer sk-1e90ac866a1a1b3a-q18urz-6203949c"
+Content-Type = "application/json"
+
+[response]
+status = 200
+
+[response.headers]
+access-control-allow-origin = "*"
+content-type = "application/json"
+vary = "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Accept-Encoding"

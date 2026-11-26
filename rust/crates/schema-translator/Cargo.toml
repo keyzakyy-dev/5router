@@ -1,0 +1,10 @@
+[package]
+name = "schema-translator"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+config-core = { path = "../config-core" }
+regex = { workspace = true }
+js-number-core = { path = "../js-number-core" }

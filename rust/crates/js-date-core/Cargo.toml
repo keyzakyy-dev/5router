@@ -1,0 +1,6 @@
+[package]
+name = "js-date-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]

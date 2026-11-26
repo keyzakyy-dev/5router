@@ -1,0 +1,1 @@
+{"id":"chatcmpl-spike-fixed","object":"chat.completion","created":1795000000,"model":"spike-model","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2007,"completion_tokens":1,"total_tokens":2008}}

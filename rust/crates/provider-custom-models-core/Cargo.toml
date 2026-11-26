@@ -1,0 +1,7 @@
+[package]
+name = "provider-custom-models-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }

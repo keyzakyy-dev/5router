@@ -1,0 +1,10 @@
+[package]
+name = "claude-message-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+finish-reason-core = { path = "../finish-reason-core" }
+schema-translator = { path = "../schema-translator" }

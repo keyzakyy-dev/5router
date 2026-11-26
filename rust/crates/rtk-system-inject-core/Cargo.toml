@@ -1,0 +1,12 @@
+[package]
+name = "rtk-system-inject-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+formats-core = { path = "../formats-core" }
+schema-translator = { path = "../schema-translator" }
+
+[dev-dependencies]
+formats-core = { path = "../formats-core" }

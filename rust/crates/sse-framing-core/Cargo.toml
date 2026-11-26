@@ -1,0 +1,13 @@
+[package]
+name = "sse-framing-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+formats-core = { path = "../formats-core" }
+js-number-core = { path = "../js-number-core" }
+finish-reason-core = { path = "../finish-reason-core" }
+schema-translator = { path = "../schema-translator" }
+error-core = { path = "../error-core" }
+tool-call-core = { path = "../tool-call-core" }

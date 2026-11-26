@@ -1,0 +1,8 @@
+[package]
+name = "modality-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+formats-core = { path = "../formats-core" }

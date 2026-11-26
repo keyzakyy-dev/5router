@@ -1,0 +1,7 @@
+[package]
+name = "model-helpers-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }

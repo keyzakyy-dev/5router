@@ -1,0 +1,11 @@
+[package]
+name = "aws-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+config-core = { path = "../config-core" }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+hex = { workspace = true }

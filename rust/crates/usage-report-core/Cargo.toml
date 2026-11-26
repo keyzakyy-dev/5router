@@ -1,0 +1,12 @@
+[package]
+name = "usage-report-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+num-bigint = "0.5"
+usage-models-core = { path = "../usage-models-core" }
+utils-core = { path = "../utils-core" }
+js-date-core = { path = "../js-date-core" }

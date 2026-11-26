@@ -1,0 +1,10 @@
+[package]
+name = "bulk-add-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+# Only for `js_to_lower_case` / `js_trim`: the JS text semantics this module
+# needs. No access-control type is used (ADR-018).
+key-access-core = { path = "../key-access-core" }
+serde_json = { workspace = true }

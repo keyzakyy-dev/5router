@@ -1,0 +1,18 @@
+[package]
+name = "translator-openai-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+js-date-core = { path = "../js-date-core" }
+serde_json = { workspace = true }
+formats-core = { path = "../formats-core" }
+schema-translator = { path = "../schema-translator" }
+finish-reason-core = { path = "../finish-reason-core" }
+usage-core = { path = "../usage-core" }
+tool-call-core = { path = "../tool-call-core" }
+js-number-core = { path = "../js-number-core" }
+utils-core = { path = "../utils-core" }
+config-core = { path = "../config-core" }
+sha2 = { workspace = true }
+hex = { workspace = true }

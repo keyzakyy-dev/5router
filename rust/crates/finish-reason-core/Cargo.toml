@@ -1,0 +1,8 @@
+[package]
+name = "finish-reason-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+schema-translator = { path = "../schema-translator" }
+serde_json = { workspace = true }

@@ -1,0 +1,7 @@
+# Pinned to the toolchain the Cluster 1a gate ran on: rustc 1.100.0 (0ef1bc386 2026-11-09).
+# rustfmt's output is part of the committed `*_generated.rs` bytes, so an unpinned
+# formatter lets a different stable release rewrite them and turn
+# `gen-config-core-*.mjs --check` into a permanent false failure.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]

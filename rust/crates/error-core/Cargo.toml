@@ -1,0 +1,9 @@
+[package]
+name = "error-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+js-date-core = { path = "../js-date-core" }
+config-core = { path = "../config-core" }
+serde_json = { workspace = true }

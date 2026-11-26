@@ -1,0 +1,8 @@
+[package]
+name = "grok-quota-frame-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+js-date-core = { path = "../js-date-core" }

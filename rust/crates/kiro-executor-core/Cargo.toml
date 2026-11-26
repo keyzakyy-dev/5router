@@ -1,0 +1,15 @@
+[package]
+name = "kiro-executor-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+regex = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+config-core = { path = "../config-core" }
+aws-core = { path = "../aws-core" }
+schema-translator = { path = "../schema-translator" }
+utils-core = { path = "../utils-core" }

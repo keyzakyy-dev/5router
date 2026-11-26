@@ -1,0 +1,12 @@
+[package]
+name = "cursor-checksum-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+sha2 = { workspace = true }
+hex = { workspace = true }
+uuid = { version = "1", features = ["v5"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

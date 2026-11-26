@@ -1,0 +1,15 @@
+[package]
+name = "utils-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+regex = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+url = "2"
+js-date-core = { path = "../js-date-core" }
+usage-models-core = { path = "../usage-models-core" }
+config-core = { path = "../config-core" }

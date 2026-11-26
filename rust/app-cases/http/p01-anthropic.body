@@ -1,0 +1,1 @@
+{"id":"chatcmpl-msg_stub","object":"chat.completion","created":[..],"model":"stub-anthropic","choices":[{"index":0,"message":{"role":"assistant","content":"pong-anthropic"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2003,"completion_tokens":2,"total_tokens":2005}}
