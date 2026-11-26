@@ -49,6 +49,12 @@ export async function POST(request) {
     if (!providerAlias || !id) {
       return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
     }
+    // Both are model identifiers: every caller in the app sends strings, and the
+    // stored value is read back verbatim by the model list. A number would be
+    // persisted as a JSON number and stringified differently downstream.
+    if (typeof providerAlias !== "string" || typeof id !== "string") {
+      return NextResponse.json({ error: "providerAlias and id must be strings" }, { status: 400 });
+    }
     const cleanCaps = sanitizeCaps(caps);
     const cleanTransport = sanitizeTransport(transport, type || "llm");
     const cleanUpstreamModelId = sanitizeUpstreamModelId(upstreamModelId);
