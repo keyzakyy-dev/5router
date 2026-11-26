@@ -1,0 +1,118 @@
+[
+ {
+  "scheme": "https",
+  "host": "opencode.ai",
+  "method": "GET",
+  "path": "/zen/v1/models",
+  "headers": {
+   "host": "opencode.ai",
+   "connection": "keep-alive",
+   "x-opencode-client": "desktop",
+   "accept": "*/*",
+   "accept-language": "*",
+   "sec-fetch-mode": "cors",
+   "user-agent": "undici",
+   "pragma": "no-cache",
+   "cache-control": "no-cache",
+   "accept-encoding": "br, gzip, deflate"
+  },
+  "body": ""
+ },
+ {
+  "scheme": "https",
+  "host": "opencode.ai",
+  "method": "GET",
+  "path": "/zen/v1/models",
+  "headers": {
+   "host": "opencode.ai",
+   "connection": "keep-alive",
+   "x-opencode-client": "desktop",
+   "accept": "*/*",
+   "accept-language": "*",
+   "sec-fetch-mode": "cors",
+   "user-agent": "undici",
+   "pragma": "no-cache",
+   "cache-control": "no-cache",
+   "accept-encoding": "br, gzip, deflate"
+  },
+  "body": ""
+ },
+ {
+  "scheme": "https",
+  "host": "opencode.ai",
+  "method": "GET",
+  "path": "/zen/v1/models",
+  "headers": {
+   "host": "opencode.ai",
+   "connection": "keep-alive",
+   "x-opencode-client": "desktop",
+   "accept": "*/*",
+   "accept-language": "*",
+   "sec-fetch-mode": "cors",
+   "user-agent": "undici",
+   "pragma": "no-cache",
+   "cache-control": "no-cache",
+   "accept-encoding": "br, gzip, deflate"
+  },
+  "body": ""
+ },
+ {
+  "scheme": "https",
+  "host": "api.anthropic.com",
+  "method": "POST",
+  "path": "/v1/messages",
+  "headers": {
+   "host": "api.anthropic.com",
+   "connection": "keep-alive",
+   "content-type": "application/json",
+   "anthropic-version": "2023-06-01",
+   "anthropic-beta": "claude-code-20250219,interleaved-thinking-2025-05-14",
+   "x-api-key": "stub-key",
+   "accept": "*/*",
+   "accept-language": "*",
+   "sec-fetch-mode": "cors",
+   "user-agent": "undici",
+   "accept-encoding": "br, gzip, deflate",
+   "content-length": "280"
+  },
+  "body": "{\"model\":\"claude-sonnet-4-20250514\",\"max_tokens\":16,\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"ping\"}]}],\"system\":[{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\",\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"}}]}"
+ },
+ {
+  "scheme": "https",
+  "host": "api.openai.com",
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "headers": {
+   "host": "api.openai.com",
+   "connection": "keep-alive",
+   "content-type": "application/json",
+   "authorization": "Bearer stub-key",
+   "accept": "text/event-stream",
+   "accept-language": "*",
+   "sec-fetch-mode": "cors",
+   "user-agent": "undici",
+   "accept-encoding": "br, gzip, deflate",
+   "content-length": "79"
+  },
+  "body": "{\"model\":\"gpt-4o\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"stream\":false}"
+ },
+ {
+  "scheme": "https",
+  "host": "api.openai.com",
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "headers": {
+   "host": "api.openai.com",
+   "connection": "keep-alive",
+   "content-type": "application/json",
+   "authorization": "Bearer stub-key",
+   "accept": "text/event-stream",
+   "accept-language": "*",
+   "sec-fetch-mode": "cors",
+   "user-agent": "undici",
+   "accept-encoding": "br, gzip, deflate",
+   "content-length": "78"
+  },
+  "body": "{\"model\":\"gpt-4o\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"stream\":true}"
+ }
+]

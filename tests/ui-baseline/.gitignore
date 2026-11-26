@@ -1,0 +1,6 @@
+# Only run1 is the golden. run2/run3 exist to prove stability, then are noise.
+# Regenerate the golden with: node tests/ui-baseline/capture.mjs --runs 3
+/golden/run2/
+/golden/run3/
+/golden/latest
+/work/

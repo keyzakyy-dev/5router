@@ -1,0 +1,66 @@
+{
+ "node": "v24.21.0",
+ "platform": "linux-x64",
+ "playwright": "1.65.1",
+ "chromiumRevision": "1255",
+ "chromiumVersion": "159.0.8154.6",
+ "chromiumExecutable": "/home/keyzakyy/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome",
+ "sharp": "0.35.5",
+ "createdAt": "2026-11-25T15:56:27.561Z",
+ "states": [
+  "login",
+  "login-fail",
+  "landing",
+  "callback",
+  "dashboard",
+  "basic-chat",
+  "cli-tools",
+  "cli-tools-claude",
+  "combos",
+  "combos-modal",
+  "console-log",
+  "endpoint",
+  "media-embedding",
+  "media-web",
+  "mitm",
+  "profile",
+  "providers",
+  "providers-new",
+  "provider-detail",
+  "media-nebius",
+  "media-combo-tts",
+  "media-combo-image",
+  "proxy-pools",
+  "pxpipe",
+  "quota",
+  "skills",
+  "token-saver",
+  "translator",
+  "usage",
+  "pricing",
+  "not-found",
+  "not-found-root"
+ ],
+ "viewports": [
+  {
+   "name": "desktop",
+   "width": 1440,
+   "height": 900
+  },
+  {
+   "name": "tablet",
+   "width": 768,
+   "height": 1024
+  },
+  {
+   "name": "mobile",
+   "width": 390,
+   "height": 844
+  }
+ ],
+ "themes": [
+  "light",
+  "dark"
+ ],
+ "fixedTime": "2026-11-25T13:26:00.000Z"
+}
