@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+**/node_modules/
 /.pnp
 .pnp.*
 .yarn/*
@@ -26,6 +27,13 @@ product
 # misc
 .DS_Store
 *.pem
+
+# local spike certificates (regenerate with tests/spike/provider-stub/gen-certs.sh)
+tests/spike/provider-stub/*.key
+tests/spike/provider-stub/*.pem
+tests/spike/provider-stub/*.crt
+tests/spike/provider-stub/*.csr
+tests/spike/provider-stub/*.srl
 
 # debug
 npm-debug.log*
