@@ -1,6 +1,6 @@
 {
   "name": "5router",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "5Router CLI - Start and manage the 5Router server",
   "bin": {
     "5router": "./cli.js"
@@ -53,11 +53,11 @@
     "brace-expansion": "^5.0.13"
   },
   "optionalDependencies": {
-    "@keyzakyy/5router-linux-x64": "0.1.0",
-    "@keyzakyy/5router-linux-arm64": "0.1.0",
-    "@keyzakyy/5router-darwin-x64": "0.1.0",
-    "@keyzakyy/5router-darwin-arm64": "0.1.0",
-    "@keyzakyy/5router-win32-x64": "0.1.0"
+    "@keyzakyy/5router-linux-x64": "0.1.1",
+    "@keyzakyy/5router-linux-arm64": "0.1.1",
+    "@keyzakyy/5router-darwin-x64": "0.1.1",
+    "@keyzakyy/5router-darwin-arm64": "0.1.1",
+    "@keyzakyy/5router-win32-x64": "0.1.1"
   },
   "publishConfig": {
     "access": "public"

@@ -1,6 +1,6 @@
 {
   "name": "@keyzakyy/5router-darwin-x64",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "5Router backend binary for darwin-x64",
   "license": "MIT",
   "os": [

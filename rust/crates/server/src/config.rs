@@ -28,7 +28,7 @@ pub const DEFAULT_PORT: u16 = 60606;
 /// Kept as a literal rather than `CARGO_PKG_VERSION` (the workspace crate
 /// version, `0.1.0`): `package.json` is the product version's source of truth,
 /// and this mirrors it for builds that ship without the file.
-pub const DEFAULT_APP_VERSION: &str = "0.1.0";
+pub const DEFAULT_APP_VERSION: &str = "0.1.1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindConfig {
