@@ -293,17 +293,23 @@ jobs:
               echo "publishing $name@$version"
               ( cd "$dir" && npm publish --access public )
             fi
+            # Verify the bytes we are about to publish, not the registry: a
+            # just-published version takes a minute to appear in the packument,
+            # so `npm pack "$name@$version"` right after publish fails even
+            # though the upload succeeded. The registry is checked once, after
+            # the loop, by `Confirm the registry sees every package`.
             # A platform package without its binary is worse than a missing one:
             # npm would resolve it and the launcher would find no executable.
-            local tarball
-            tarball="$(npm pack "$name@$version" --silent --pack-destination "$RUNNER_TEMP")"
+            local tarball contents
+            tarball="$(npm pack "./$dir" --silent --pack-destination "$RUNNER_TEMP")"
+            contents="$(tar tzf "$RUNNER_TEMP/$tarball")"
             if [[ "$name" == "5router" ]]; then
-              tar tzf "$RUNNER_TEMP/$tarball" | grep -qx 'package/cli.js' || {
+              grep -qx 'package/cli.js' <<<"$contents" || {
                 echo "::error::$name@$version is missing cli.js"; exit 1; }
-              tar tzf "$RUNNER_TEMP/$tarball" | grep -q '^package/app/web/index.html$' || {
+              grep -q '^package/app/web/index.html$' <<<"$contents" || {
                 echo "::error::$name@$version is missing the built SPA"; exit 1; }
             else
-              tar tzf "$RUNNER_TEMP/$tarball" | grep -qE '^package/bin/5router-server(\.exe)?$' || {
+              grep -qE '^package/bin/5router-server(\.exe)?$' <<<"$contents" || {
                 echo "::error::$name@$version is missing its binary"; exit 1; }
             fi
           }
@@ -320,13 +326,25 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          # A publish is accepted asynchronously ("your package is being
+          # processed"), so poll until the packument serves the version rather
+          # than failing on the first read.
+          on_registry() {
+            local name="$1" version="$2" got=""
+            for attempt in $(seq 1 24); do
+              got="$(npm view "${name}@${version}" version 2>/dev/null | tr -d '"' | tr -d '\n')" || true
+              [[ "$got" == "$version" ]] && return 0
+              echo "  $name@$version not visible yet (attempt $attempt/24, got '${got:-none}')"
+              sleep 10
+            done
+            return 1
+          }
           for p in 5router \
                    @keyzakyy/5router-linux-x64 @keyzakyy/5router-linux-arm64 \
                    @keyzakyy/5router-darwin-x64 @keyzakyy/5router-darwin-arm64 \
                    @keyzakyy/5router-win32-x64; do
-            got="$(npm view "$p@$VERSION" version 2>/dev/null | tr -d '"' | tr -d '\n')"
-            if [[ "$got" != "$VERSION" ]]; then
-              echo "::error::$p@$VERSION is not on the registry (got '${got:-none}')"
+            if ! on_registry "$p" "$VERSION"; then
+              echo "::error::$p@$VERSION never appeared on the registry"
               exit 1
             fi
             echo "✅ $p@$VERSION"
