@@ -202,7 +202,38 @@ jobs:
             rm -rf "npm/$name"
             cp -r "$d" "npm/$name"
           done
+          # Artifact upload is a zip: the executable bit does not survive, so
+          # every Unix binary must be marked executable again here. A missing
+          # binary or a failed chmod is fatal — a non-executable server in a
+          # published tarball breaks every install of that version, and npm
+          # cannot unpublish it.
+          unix_bins=(
+            dist/5router-server-linux-x64       npm/linux-x64/bin/5router-server
+            dist/5router-server-linux-arm64     npm/linux-arm64/bin/5router-server
+            dist/5router-server-darwin-x64      npm/darwin-x64/bin/5router-server
+            dist/5router-server-darwin-arm64    npm/darwin-arm64/bin/5router-server
+          )
+          for f in "${unix_bins[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::missing binary $f"
+              exit 1
+            fi
+            chmod +x "$f"
+            if [ ! -x "$f" ]; then
+              echo "::error::$f is still not executable after chmod"
+              exit 1
+            fi
+          done
+          # Windows ships .exe files: the permission bit does not apply, but the
+          # files themselves must be present in both the asset and the package.
+          for f in dist/5router-server-windows-x64.exe npm/win32-x64/bin/5router-server.exe; do
+            if [ ! -f "$f" ]; then
+              echo "::error::missing binary $f"
+              exit 1
+            fi
+          done
           ls -la dist
+          ls -la npm/*/bin
           find npm -maxdepth 2 -name package.json -exec sh -c 'echo "== $1"; node -p "require(\"./$1\").name + \"@\" + require(\"./$1\").version"' _ {} \;
 
       - name: Verify every staged asset against its checksum
