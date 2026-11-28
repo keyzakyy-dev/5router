@@ -69,9 +69,16 @@ Result: Never stop coding, minimal cost + 20-40% token savings via RTK
 
 **1. Run the CLI:**
 
-The `5router` package is not published to npm yet, so run it from a checkout.
-The launcher spawns the Rust backend, which a checkout does not contain — build
-it once first:
+```bash
+npm install -g 5router
+5router
+```
+
+The launcher downloads the Rust backend for your platform on first start
+(~30 MB, verified against the release's `SHA256SUMS`) and caches it in
+`~/.5router/bin`, so later starts are instant.
+
+**From source instead** (a checkout ships no binary — build it once):
 
 ```bash
 git clone https://github.com/keyzakyy-dev/5router.git

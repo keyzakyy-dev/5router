@@ -141,39 +141,62 @@ migrateLegacyRebrandDir();
 process.env.FIVEROUTER_APP_NAME = "5router";
 
 // The launcher starts the Rust front door — never the old Next server.
-//   1. FIVEROUTER_BACKEND_BIN — explicit path
+//   1. FIVERROUTER_BACKEND_BIN — explicit path
 //   2. <pkg>/app/bin/server   — packaged
 //   3. <repo>/rust/target/{release,debug}/server — source checkout
+//   4. ~/.5router/bin/server-<version> — downloaded from the GitHub release
 const PACKAGED_APP_DIR = path.join(__dirname, "app");
 const PACKAGED_BACKEND = path.join(PACKAGED_APP_DIR, "bin", process.platform === "win32" ? "server.exe" : "server");
-const backendBin = [
-  process.env.FIVEROUTER_BACKEND_BIN,
-  PACKAGED_BACKEND,
-  path.join(__dirname, "..", "rust", "target", "release", "server"),
-  path.join(__dirname, "..", "rust", "target", "debug", "server"),
-].filter(Boolean).find((p) => {
-  try { return fs.statSync(p).isFile(); } catch { return false; }
-});
-if (!backendBin) {
-  // A git checkout has source but no binary; the npm package ships one in
-  // `app/bin/server`. Say exactly which of the two applies instead of one line.
+const backendBinary = require("./src/cli/backendBinary");
+
+// Resolved in `main()`, not at module load: a global install has to fetch the
+// binary first, and that is async. Every later read of `backendBin` sees the
+// same path this sets.
+let backendBin = null;
+let backendCwd = null;
+
+async function resolveBackendBin() {
+  const existing = [
+    process.env.FIVERROUTER_BACKEND_BIN,
+    PACKAGED_BACKEND,
+    ...backendBinary.localBuildCandidates(),
+  ].filter(Boolean).find(backendBinary.isFile);
+
+  if (existing) {
+    backendBin = existing;
+    backendCwd = existing === PACKAGED_BACKEND ? PACKAGED_APP_DIR : path.join(__dirname, "..");
+    return;
+  }
+
+  let downloadError = null;
+  try {
+    backendBinary.pruneStaleCache();
+    backendBin = await backendBinary.ensureBackendBinary({
+      log: (line) => { if (process.stdout.isTTY || process.env.DEBUG) console.log(line); },
+    });
+    backendCwd = PACKAGED_APP_DIR;
+    return;
+  } catch (err) {
+    downloadError = err;
+  }
+
   const repoRoot = path.join(__dirname, "..");
   const hasSource = (() => {
     try { return fs.statSync(path.join(repoRoot, "rust", "Cargo.toml")).isFile(); } catch { return false; }
   })();
-  console.error("Error: Rust backend binary not found.");
+  console.error("Error: could not obtain the 5Router backend binary.");
+  if (downloadError) console.error(`  Download failed: ${downloadError.message}`);
   if (hasSource) {
     console.error("This is a source checkout. Build it first:");
     console.error("  cd \"" + path.join(repoRoot, "rust") + "\" && cargo build --release -p server");
     console.error("  (then rebuild the SPA: npm --prefix \"" + path.join(repoRoot, "web") + "\" install && npm run build)");
-  } else {
-    console.error("The npm package is missing app/bin/server — reinstall 5router.");
   }
-  console.error("Or point at an existing binary: FIVEROUTER_BACKEND_BIN=/path/to/server 5router");
+  if (!backendBinary.assetName()) {
+    console.error(`  No prebuilt binary exists for ${process.platform}-${process.arch}.`);
+  }
+  console.error("Or point at an existing binary: FIVERROUTER_BACKEND_BIN=/path/to/server 5router");
   process.exit(1);
 }
-// Packaged → <pkg>/app; source checkout → repo root (so `web/dist` resolves).
-const backendCwd = backendBin === PACKAGED_BACKEND ? PACKAGED_APP_DIR : path.join(__dirname, "..");
 
 // Built SPA to serve, if this checkout has one. `SPA_DIR` wins; without any
 // directory the server stays API-only, which is the documented behaviour.
@@ -639,9 +662,13 @@ async function stopPreviousInstance(appPort) {
 // Show progress immediately; run update check in parallel (not on the critical path).
 const startupSpinner = createSpinner(`Starting ${APP_NAME} v${pkg.version}...`).start();
 const updatePromise = checkForUpdate();
-stopPreviousInstance(port).then(() => {
-  startupSpinner.stop();
-  startServer(updatePromise);
+// The binary may still need downloading (global npm install); resolve it before
+// the spawn path so `startServer` never runs with a null path.
+resolveBackendBin().then(() => {
+  stopPreviousInstance(port).then(() => {
+    startupSpinner.stop();
+    startServer(updatePromise);
+  });
 });
 
 // Show interface selection menu

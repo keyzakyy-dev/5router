@@ -1,0 +1,174 @@
+name: Release CLI binaries
+
+# Publishes the Rust `server` binary per platform so `npm install -g 5router`
+# can fetch the matching one on first start instead of needing cargo.
+#
+# Tag `cli-v<version>` (must equal cli/package.json) → GitHub release with:
+#   5router-server-linux-x64        SHA256SUMS
+#   5router-server-linux-arm64
+#   5router-server-darwin-x64
+#   5router-server-darwin-arm64
+#   5router-server-windows-x64.exe
+#
+# cli/src/cli/backendBinary.js downloads from exactly this tag, verifies the
+# asset's sha256 against SHA256SUMS, and caches it under ~/.5router/bin.
+on:
+  push:
+    tags:
+      - "cli-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing cli-vX.Y.Z tag to build"
+        required: true
+        type: string
+
+concurrency:
+  group: cli-release-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Validate tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Tag must match cli/package.json
+        id: check
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^cli-v[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]] || {
+            echo "Expected a tag like cli-v0.1.0, got: $TAG" >&2; exit 1; }
+          version="${TAG#cli-v}"
+          pkg="$(node -p 'require("./cli/package.json").version')"
+          if [[ "$version" != "$pkg" ]]; then
+            echo "Tag $TAG does not match cli/package.json ($pkg)" >&2; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.asset }}
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            asset: 5router-server-linux-x64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: 5router-server-linux-arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: 5router-server-darwin-x64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            asset: 5router-server-darwin-arm64
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            asset: 5router-server-windows-x64.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # musl targets need the linker; Ubuntu runners do not ship musl-gcc.
+      - name: Install musl toolchain
+        if: contains(matrix.target, 'musl')
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+          if [[ "${{ matrix.target }}" == aarch64-* ]]; then
+            sudo apt-get install -y -qq gcc-aarch64-linux-gnu
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+          fi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Build
+        working-directory: rust
+        run: cargo build --release --locked -p server --target ${{ matrix.target }}
+
+      - name: Stage asset
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          exe="server"
+          [[ "${{ matrix.target }}" == *windows* ]] && exe="server.exe"
+          src="rust/target/${{ matrix.target }}/release/$exe"
+          test -f "$src"
+          mkdir -p dist
+          cp "$src" "dist/$ASSET"
+          [ "${{ matrix.target }}" != *windows* ] && chmod +x "dist/$ASSET"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ls -la
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      # A re-run of the same tag replaces the assets rather than failing.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "5Router CLI v${VERSION}" \
+              --notes "Rust backend binaries for \`npm install -g 5router@${VERSION}\`."
+          fi

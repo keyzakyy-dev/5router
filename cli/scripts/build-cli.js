@@ -99,15 +99,17 @@ function copyWithRetry(src, dest, attempts = 5) {
  * Throws when either input is missing so a broken build fails loudly.
  */
 function copyRuntimeArtifacts(rustBin, spaDistDir, cliAppDir) {
-  if (!fs.existsSync(rustBin)) {
-    throw new Error(`Rust backend binary not found: ${rustBin} (run cargo build --release -p server)`);
+  if (rustBin) {
+    if (!fs.existsSync(rustBin)) {
+      throw new Error(`Rust backend binary not found: ${rustBin} (run cargo build --release -p server)`);
+    }
+    const binDir = path.join(cliAppDir, "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    copyWithRetry(rustBin, path.join(binDir, path.basename(rustBin)));
   }
   if (!fs.existsSync(path.join(spaDistDir, "index.html"))) {
     throw new Error(`SPA build missing: expected ${path.join(spaDistDir, "index.html")}`);
   }
-  const binDir = path.join(cliAppDir, "bin");
-  fs.mkdirSync(binDir, { recursive: true });
-  copyWithRetry(rustBin, path.join(binDir, path.basename(rustBin)));
   copyRecursive(spaDistDir, path.join(cliAppDir, "web"));
 }
 
@@ -141,16 +143,28 @@ async function buildCliPackage() {
     process.exit(1);
   }
 
-  // Step 1b: Build the Rust backend.
-  console.log("1️⃣ b Building Rust backend...");
-  const rustDir = path.join(appDir, "rust");
-  const rustBin = path.join(rustDir, "target", "release", process.platform === "win32" ? "server.exe" : "server");
-  try {
-    execSync("cargo build --release -p server", { stdio: "inherit", cwd: rustDir });
-    console.log("✅ Rust backend built\n");
-  } catch (error) {
-    console.error("❌ Rust backend build failed");
-    process.exit(1);
+  // Step 1b: Rust backend.
+  //
+  // `--no-backend` publishes the npm package: the binary is per-platform and is
+  // downloaded on first start from the `cli-v<version>` GitHub release (see
+  // src/cli/backendBinary.js), so it must NOT be bundled here.
+  // Without the flag this is a local/offline build that ships the binary and
+  // therefore needs cargo.
+  const withBackend = !process.argv.includes("--no-backend");
+  let rustBin = null;
+  if (withBackend) {
+    console.log("1️⃣ b Building Rust backend...");
+    const rustDir = path.join(appDir, "rust");
+    rustBin = path.join(rustDir, "target", "release", process.platform === "win32" ? "server.exe" : "server");
+    try {
+      execSync("cargo build --release -p server", { stdio: "inherit", cwd: rustDir });
+      console.log("✅ Rust backend built\n");
+    } catch (error) {
+      console.error("❌ Rust backend build failed");
+      process.exit(1);
+    }
+  } else {
+    console.log("1️⃣ b Skipping the Rust binary (npm package downloads it on first start)\n");
   }
 
   // Step 2: Clean old app/cli/app if exists
@@ -160,15 +174,15 @@ async function buildCliPackage() {
   }
   console.log("✅ Cleaned\n");
 
-  // Step 3: Copy the Rust binary and the built SPA into the package.
-  console.log("3️⃣  Copying Rust backend and SPA...");
+  // Step 3: Copy the SPA (and the binary, for a local build) into the package.
+  console.log("3️⃣  Copying SPA" + (withBackend ? " and Rust backend" : "") + "...");
   try {
     copyRuntimeArtifacts(rustBin, path.join(appDir, "web", "dist"), cliAppDir);
   } catch (error) {
     console.error(`❌ ${error.message}`);
     process.exit(1);
   }
-  console.log("✅ Copied Rust backend and SPA\n");
+  console.log("✅ Copied" + (withBackend ? " Rust backend and SPA" : " SPA") + "\n");
 
   // Step 4: MITM helper (optional). Its source was removed with the JS oracle; the
   // Rust route answers `501 mitm_manager_unavailable`, so a package without it is
