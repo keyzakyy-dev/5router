@@ -412,7 +412,12 @@ jobs:
           set -euo pipefail
           got="$(npm view 5router@latest version | tr -d '"' | tr -d '\n')"
           echo "latest on npm: $got (this release: $VERSION)"
-          [[ "$got" != "$VERSION" ]] && echo "::warning::latest is $got, not $VERSION"
+          # An `[[ … ]] && echo` as the last statement returns 1 when the test
+          # is false, which `set -e` turns into a failed step. Always exit 0
+          # here: this step only reports.
+          if [[ "$got" != "$VERSION" ]]; then
+            echo "::warning::latest is $got, not $VERSION"
+          fi
 
       - name: Install, check the binary, start the server
         shell: bash
