@@ -253,6 +253,8 @@ impl Browser {
                 // Its own process group, so teardown can signal the renderer,
                 // GPU and zygote processes too — `kill` on the direct child
                 // leaves them running and they keep every byte they mapped.
+                // Unix-only: Windows has no process groups of this kind.
+                #[cfg(unix)]
                 command.process_group(0);
                 let child = command
                     .stdin(std::process::Stdio::null())

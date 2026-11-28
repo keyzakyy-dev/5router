@@ -130,7 +130,7 @@ function parseSums(text) {
 /// Path exported by the installed `@keyzakyy/5router-<platform>` package, if present.
 ///
 /// `require.resolve` is used rather than a hardcoded path so npm's nested layout
-/// (`<prefix>/lib/node_modules/5router/node_modules/@5router/...`) resolves the
+/// (`<prefix>/lib/node_modules/5router/node_modules/@keyzakyy/...`) resolves
 /// same way in a global install and in a local `npm i`.
 function packagedBinary() {
   const name = PACKAGE_NAMES[`${process.platform}-${process.arch}`];
