@@ -1,7 +1,12 @@
 name: Release CLI binaries
 
 # Publishes the Rust `server` binary per platform so `npm install -g 5router`
-# can fetch the matching one on first start instead of needing cargo.
+# installs the matching one through npm optionalDependencies (no download on
+# first start), and publishes the npm packages themselves.
+#
+# Order matters: all five @keyzakyy/5router-<platform> packages must be on the
+# registry before `5router` is published, because `5router` depends on them.
+# The workflow fails if any required package is missing or its publish fails.
 #
 # Tag `cli-v<version>` (must equal cli/package.json) → GitHub release with:
 #   5router-server-linux-x64        SHA256SUMS
@@ -11,7 +16,8 @@ name: Release CLI binaries
 #   5router-server-windows-x64.exe
 #
 # cli/src/cli/backendBinary.js downloads from exactly this tag, verifies the
-# asset's sha256 against SHA256SUMS, and caches it under ~/.5router/bin.
+# asset's sha256 against SHA256SUMS, and caches it under ~/.5router/bin. That is
+# the fallback when npm skipped the optional package.
 on:
   push:
     tags:
@@ -22,6 +28,11 @@ on:
         description: "Existing cli-vX.Y.Z tag to build"
         required: true
         type: string
+      publish:
+        description: "Publish to npm and GitHub releases"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: cli-release-${{ github.repository }}
@@ -114,27 +125,30 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           ASSET: ${{ matrix.asset }}
           PLATFORM_PKG: ${{ matrix.platform_pkg }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           exe="server"
-          [[ "${{ matrix.target }}" == *windows* ]] && exe="server.exe"
-          src="rust/target/${{ matrix.target }}/release/$exe"
+          [[ "$TARGET" == *windows* ]] && exe="server.exe"
+          src="rust/target/$TARGET/release/$exe"
           test -f "$src"
 
           # Release asset (the fallback download path cli/src/cli/backendBinary.js
           # uses when npm skipped the optional package).
           mkdir -p dist
           cp "$src" "dist/$ASSET"
-          [ "${{ matrix.target }}" != *windows* ] && chmod +x "dist/$ASSET"
+          [ "$TARGET" != *windows* ] && chmod +x "dist/$ASSET"
+          ( cd dist && sha256sum "$ASSET" > "$ASSET.sha256" )
 
           # npm platform package: @keyzakyy/5router-<platform>, installed by npm itself.
-          case "${{ matrix.target }}" in
+          case "$TARGET" in
             *windows*) dest="npm/$PLATFORM_PKG/bin/5router-server.exe" ;;
             *)         dest="npm/$PLATFORM_PKG/bin/5router-server" ;;
           esac
+          rm -rf "npm/$PLATFORM_PKG/bin"
           mkdir -p "$(dirname "$dest")"
           cp "$src" "$dest"
-          [ "${{ matrix.target }}" != *windows* ] && chmod +x "$dest"
+          [ "$TARGET" != *windows* ] && chmod +x "$dest"
           node -e '
             const fs=require("fs"),p=process.env.PLATFORM_PKG,ver=process.env.VERSION;
             const f=`npm/${p}/package.json`, j=JSON.parse(fs.readFileSync(f,"utf8"));
@@ -147,21 +161,30 @@ jobs:
           name: ${{ matrix.asset }}
           path: |
             dist/${{ matrix.asset }}
+            dist/${{ matrix.asset }}.sha256
             npm/${{ matrix.platform_pkg }}
           if-no-files-found: error
 
   release:
     name: Publish packages and release
     needs: [prepare, build]
+    # A tag push always publishes. A manual dispatch publishes only when the
+    # caller asked for it, so a dry run stops after the build.
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
+      # Full checkout: cli/scripts/build-cli.js builds the SPA from web/, so a
+      # sparse checkout without web/ and the root package.json cannot publish
+      # the main package.
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.tag }}
-          sparse-checkout: |
-            npm
-            cli
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
 
       # Artifacts arrive one directory per matrix job: dist/<asset> plus
       # npm/<platform>/bin/5router-server. Flatten the assets, keep the packages.
@@ -182,58 +205,101 @@ jobs:
           ls -la dist
           find npm -maxdepth 2 -name package.json -exec sh -c 'echo "== $1"; node -p "require(\"./$1\").name + \"@\" + require(\"./$1\").version"' _ {} \;
 
+      - name: Verify every staged asset against its checksum
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          sums=( *.sha256 )
+          if [ ${#sums[@]} -ne 5 ]; then
+            echo "::error::expected 5 checksum files, found ${#sums[@]}"
+            exit 1
+          fi
+          sha256sum -c --strict *.sha256
+
+      - name: Build the main package (SPA + launcher)
+        run: |
+          set -euo pipefail
+          npm ci --prefix web
+          ( cd cli && npm run build )
+
+      - name: Verify package manifests and contents
+        run: node cli/scripts/verify-packages.js
+
       - name: Write SHA256SUMS
         working-directory: dist
         run: |
           set -euo pipefail
+          rm -f *.sha256
           ls -la
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
 
-      # The platform packages must exist on the registry before `5router` is
-      # published, or npm installs no binary and falls back to the download.
-      - name: Publish @keyzakyy/5router-<platform> packages
+      - name: Publish @keyzakyy/5router-<platform> packages, then 5router
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
-            echo "NPM_TOKEN secret is not set — skipping registry publish" >&2
-            exit 0
+            echo "::error::NPM_TOKEN secret is not set — cannot publish"
+            exit 1
           fi
-          printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$HOME/.npmrc"
           # Ask the registry whether this exact version already exists. `npm
           # publish --dry-run` does NOT check the registry, so it cannot tell an
-          # existing version from a new one (a hand-published package or a
-          # workflow re-run would still abort the loop).
+          # existing version from a new one.
           already_published() {
-            local name="$1" version="$2"
-            local got
+            local name="$1" version="$2" got
             got="$(npm view "${name}@${version}" version 2>/dev/null | tr -d '"' | tr -d '\n')" || return 1
             [[ "$got" == "$version" ]]
           }
-
-          for dir in npm/*/; do
+          publish_pkg() {
+            local dir="$1" name version
             name="$(node -p "require(\"./$dir/package.json\").name")"
             version="$(node -p "require(\"./$dir/package.json\").version")"
             if already_published "$name" "$version"; then
-              echo "$name@$version already published — skipping"
-              continue
+              echo "$name@$version already published — verifying contents"
+            else
+              echo "publishing $name@$version"
+              ( cd "$dir" && npm publish --access public )
             fi
-            echo "publishing $dir"
-            ( cd "$dir" && npm publish --access public )
+            # A platform package without its binary is worse than a missing one:
+            # npm would resolve it and the launcher would find no executable.
+            local tarball
+            tarball="$(npm pack "$name@$version" --silent --pack-destination "$RUNNER_TEMP")"
+            if [[ "$name" == "5router" ]]; then
+              tar tzf "$RUNNER_TEMP/$tarball" | grep -qx 'package/cli.js' || {
+                echo "::error::$name@$version is missing cli.js"; exit 1; }
+              tar tzf "$RUNNER_TEMP/$tarball" | grep -q '^package/app/web/index.html$' || {
+                echo "::error::$name@$version is missing the built SPA"; exit 1; }
+            else
+              tar tzf "$RUNNER_TEMP/$tarball" | grep -qE '^package/bin/5router-server(\.exe)?$' || {
+                echo "::error::$name@$version is missing its binary"; exit 1; }
+            fi
+          }
+
+          for plat in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64; do
+            publish_pkg "npm/$plat"
           done
 
           # The main package last: it depends on the platform packages above.
-          ( cd cli && npm run build )
-          main_name="$(node -p "require(\"./cli/package.json\").name")"
-          main_version="$(node -p "require(\"./cli/package.json\").version")"
-          if already_published "$main_name" "$main_version"; then
-            echo "$main_name@$main_version already published — skipping"
-          else
-            echo "publishing $main_name"
-            ( cd cli && npm publish )
-          fi
+          publish_pkg "cli"
+
+      - name: Confirm the registry sees every package at this version
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          for p in 5router \
+                   @keyzakyy/5router-linux-x64 @keyzakyy/5router-linux-arm64 \
+                   @keyzakyy/5router-darwin-x64 @keyzakyy/5router-darwin-arm64 \
+                   @keyzakyy/5router-win32-x64; do
+            got="$(npm view "$p@$VERSION" version 2>/dev/null | tr -d '"' | tr -d '\n')"
+            if [[ "$got" != "$VERSION" ]]; then
+              echo "::error::$p@$VERSION is not on the registry (got '${got:-none}')"
+              exit 1
+            fi
+            echo "✅ $p@$VERSION"
+          done
 
       # A re-run of the same tag replaces the assets rather than failing.
       - name: Publish GitHub release
@@ -251,3 +317,79 @@ jobs:
               --title "5Router CLI v${VERSION}" \
               --notes "Rust backend binaries for \`npm install -g 5router@${VERSION}\`."
           fi
+
+  # Proves the published packages actually install and run on each OS. Skipped
+  # only when the release was run with publish=false.
+  smoke:
+    name: Smoke test ${{ matrix.label }}
+    needs: [prepare, release]
+    if: ${{ github.event_name == 'push' || inputs.publish }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: linux-x64
+          - runner: ubuntu-24.04-arm
+            label: linux-arm64
+          - runner: macos-15-intel
+            label: darwin-x64
+          - runner: macos-15
+            label: darwin-arm64
+          - runner: windows-2025
+            label: win32-x64
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: npm view reports the released version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          got="$(npm view 5router@latest version | tr -d '"' | tr -d '\n')"
+          echo "latest on npm: $got (this release: $VERSION)"
+          [[ "$got" != "$VERSION" ]] && echo "::warning::latest is $got, not $VERSION"
+
+      - name: Install, check the binary, start the server
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm install -g "5router@$VERSION"
+          command -v 5router
+          5router --version
+          5router --help
+
+          # Headless start: the server must answer the dashboard and the API.
+          # --skip-update keeps the launcher from prompting (a prompt on a
+          # non-TTY stdin makes it exit).
+          export DATA_DIR="$RUNNER_TEMP/data"
+          export FIVERROUTER_DATA_DIR="$DATA_DIR"
+          5router --no-browser --skip-update -p 60606 > server.log 2>&1 &
+          pid=$!
+          ok=""
+          for _ in $(seq 1 60); do
+            if curl -fsSL "http://127.0.0.1:60606/" -o page.html 2>/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ok" ]; then
+            echo "::error::dashboard did not answer on :60606"
+            cat server.log || true
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
+          grep -qi '<!doctype html' page.html || {
+            echo "::error::dashboard HTML looks wrong"; head -20 page.html; exit 1; }
+          # The running server must report the version npm just installed.
+          got="$(curl -fsS "http://127.0.0.1:60606/api/version" | tr -d '\n')"
+          echo "api/version: $got"
+          [[ "$got" == *"\"currentVersion\":\"$VERSION\""* ]] || {
+            echo "::error::/api/version does not report $VERSION"; exit 1; }
+          kill "$pid" 2>/dev/null || true
+          echo "✅ ${{ matrix.label }}: install, --help, dashboard and /api/version OK"

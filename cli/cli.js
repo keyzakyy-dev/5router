@@ -756,6 +756,10 @@ function startServer(updatePromise) {
         PORT: port.toString(),
         HOSTNAME: host,
         DATA_DIR,
+        // A packaged install has no package.json next to the binary, so the
+        // server would report its compiled-in fallback version instead of the
+        // one npm installed. The launcher's own version is the product version.
+        APP_VERSION: pkg.version,
         ...(spaDir ? { SPA_DIR: spaDir } : {})
       }
     });

@@ -5,7 +5,7 @@ ARG NODE_IMAGE=node:22.23.4-alpine
 ARG ALPINE_MIRROR=dl-cdn.alpinelinux.org
 ARG NPM_REGISTRY=https://registry.npmjs.org/
 # Mirrors `package.json` for local builds; CI overrides it with the release tag.
-ARG APP_VERSION=0.1.0
+ARG APP_VERSION=0.1.2
 
 FROM ${NODE_IMAGE} AS web
 ARG ALPINE_MIRROR

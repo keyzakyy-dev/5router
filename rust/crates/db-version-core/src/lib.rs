@@ -260,6 +260,6 @@ mod tests {
         let v = parse_package_version(text);
         // The product version lives in package.json; pin it so a rebrand bump here
         // cannot silently outrun `server::config::DEFAULT_APP_VERSION`.
-        assert_eq!(v.as_str(), "0.1.1");
+        assert_eq!(v.as_str(), "0.1.2");
     }
 }

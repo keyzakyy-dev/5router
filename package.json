@@ -1,6 +1,6 @@
 {
   "name": "5router-app",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "5Router routing engine and dashboard assets",
   "private": true,
   "engines": {

@@ -1,6 +1,6 @@
 # Versioning
 
-5Router's current product version is **`0.1.0`**.
+5Router's current product version is **`0.1.2`**.
 
 ## Format
 

@@ -32,16 +32,23 @@
 
 **Option 1 — npm (recommended for desktop):**
 
-The `5router` package is not published to npm yet, so install it from a
-checkout of this repository instead:
+```bash
+npm install -g 5router
+5router
+```
+
+npm installs the backend binary for your platform as an optional dependency
+(`@keyzakyy/5router-<platform>`; skipped on the wrong OS/arch), so the first
+start needs no network. If npm skipped it (`--omit=optional`, unsupported
+platform), the launcher downloads it once from the GitHub release of the same
+version, verifies it against `SHA256SUMS`, and caches it in `~/.5router/bin`.
+
+**From source instead** (a checkout ships no binary — build it once):
 
 ```bash
 git clone https://github.com/keyzakyy-dev/5router.git
 cd 5router/cli && npm install && node cli.js
 ```
-
-Once a release is published, `npm install -g 5router` and `npx 5router` will
-work as the CLI's own updater configuration already assumes.
 
 **Option 2 — Docker (server/VPS):**
 

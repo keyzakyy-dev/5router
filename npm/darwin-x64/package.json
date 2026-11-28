@@ -1,6 +1,6 @@
 {
   "name": "@keyzakyy/5router-darwin-x64",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "5Router backend binary for darwin-x64",
   "license": "MIT",
   "os": [
@@ -17,5 +17,8 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/keyzakyy-dev/5router.git"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

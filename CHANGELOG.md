@@ -1,3 +1,28 @@
+# v0.1.2 (2026-11-28)
+
+## Fixes
+- **npm**: make `npm install -g 5router` work. The platform packages were never
+  all published (and `@keyzakyy/5router-linux-x64@0.1.1` shipped an empty
+  `{"description":"probe"}` manifest with no binary), so the main package could
+  not be installed. All five platform packages now publish at the same version
+  before `5router` itself, and the release verifies each one's contents on the
+  registry before moving on.
+- **npm**: the launcher now passes its own version to the server as
+  `APP_VERSION`, so `/api/version` reports the installed version instead of the
+  binary's compiled-in fallback.
+- **release**: the publish job checked out only `npm/` and `cli/`, which cannot
+  build the SPA the main package ships; it now builds `web/` from a full
+  checkout and runs a package gate (`cli/scripts/verify-packages.js`) that fails
+  on a version/name/os/cpu mismatch, a missing or foreign binary, a bundled
+  backend binary in the main tarball, or an oversized tarball. A missing
+  `NPM_TOKEN` fails the release instead of silently skipping it.
+- **release**: add a per-OS smoke job that installs the published package,
+  runs `5router --help`, starts the server and checks the dashboard and
+  `/api/version`.
+- **docs**: point the install instructions at `@keyzakyy/5router-<platform>`.
+- Remove unused `node-forge`, `react` and `react-dom` from the CLI's
+  dependencies.
+
 # v0.1.0 (2026-11-28)
 
 First 5Router release. 5Router starts its own version history here; earlier
