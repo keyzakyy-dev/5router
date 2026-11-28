@@ -1,5 +1,5 @@
 //! Emits `openaiToAntigravityRequest` results (both branches) for
-//! `tests/compat/translator-antigravity-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! The JS side stubs `crypto.randomUUID`, `generateProjectId`'s RNG and
 //! `Date.now` to the same constants, so ids are comparable.

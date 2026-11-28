@@ -219,7 +219,7 @@ mod tests {
     use super::*;
 
     /// Golden digests captured from `open-sse/lib/deepseek-pow-hash.js` through
-    /// `tests/compat/deepseek-pow-crosscheck.mjs`. Round 0 is skipped, so none of
+    /// the removed oracle crosscheck. Round 0 is skipped, so none of
     /// these equals the standard SHA3-256 of the same input.
     #[test]
     fn digests_match_the_js_oracle() {

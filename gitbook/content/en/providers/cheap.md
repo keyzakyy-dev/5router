@@ -45,10 +45,10 @@ Dashboard → API Keys → Create New
 → Copy API key (starts with "zhipu-")
 ```
 
-**Step 3: Add to 9Router**
+**Step 3: Add to 5Router**
 
 ```bash
-9router
+5router
 # Dashboard → Providers → Add API Key
 
 Provider: glm
@@ -117,10 +117,10 @@ Dashboard → API Management → Create Key
 → Copy API key
 ```
 
-**Step 3: Add to 9Router**
+**Step 3: Add to 5Router**
 
 ```bash
-9router
+5router
 # Dashboard → Providers → Add API Key
 
 Provider: minimax
@@ -190,10 +190,10 @@ Dashboard → API Keys → Create New
 → Copy API key
 ```
 
-**Step 3: Add to 9Router**
+**Step 3: Add to 5Router**
 
 ```bash
-9router
+5router
 # Dashboard → Providers → Add API Key
 
 Provider: kimi
@@ -254,8 +254,8 @@ Total: 10M tokens = $9 flat
 
 ```
 Settings → Models → Advanced:
-  OpenAI API Base URL: http://localhost:20128/v1
-  OpenAI API Key: [from 9router dashboard]
+  OpenAI API Base URL: http://localhost:60606/v1
+  OpenAI API Key: [from 5router dashboard]
   Model: glm/glm-4.7
 ```
 

@@ -1,4 +1,4 @@
-//! Emits key-access-core results for `tests/compat/key-access-crosscheck.mjs`.
+//! Emits key-access-core results for the removed crosscheck harness.
 //! Every row carries its input next to the output, so the crosscheck feeds the
 //! same input to the live JS module.
 //!

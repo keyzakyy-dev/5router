@@ -1,5 +1,5 @@
 //! Emits `kiroToOpenAIResponse` results for
-//! `tests/compat/translator-kiro-response-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use serde_json::{json, Map, Value};
 use translator_openai_core::kiro_response::{kiro_to_openai_response, KiroResponseState};

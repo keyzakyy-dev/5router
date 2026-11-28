@@ -360,7 +360,7 @@ mod tests {
     use super::*;
 
     // Expected values measured from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs`.
+    // the removed oracle crosscheck.
 
     #[test]
     fn plan_labels_handle_the_known_ids_and_fall_back_to_title_case() {

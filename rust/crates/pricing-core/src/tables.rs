@@ -1,4 +1,4 @@
-//! Generated from `open-sse/providers/pricing.js` by `tests/compat/gen-pricing.mjs`.
+//! Generated from `open-sse/providers/pricing.js` by the removed oracle crosscheck.
 //! Do not edit by hand — the crosscheck re-derives every row.
 
 use crate::Pricing;

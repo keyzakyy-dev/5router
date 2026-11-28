@@ -1,4 +1,4 @@
-//! Emits `kiroConstants` results for `tests/compat/kiro-constants-crosscheck.mjs`.
+//! Emits `kiroConstants` results for the removed crosscheck harness.
 
 use schema_translator::concerns::kiro_constants::*;
 use serde_json::{json, Value};

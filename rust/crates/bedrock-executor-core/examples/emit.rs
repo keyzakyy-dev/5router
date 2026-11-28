@@ -1,4 +1,4 @@
-//! Crosscheck probe for `tests/compat/bedrock-crosscheck.mjs`.
+//! Crosscheck probe for the removed crosscheck harness.
 //!
 //! Reads the cases the script builds and prints one answer per case, so the
 //! comparison stays in the script (where the oracle lives).

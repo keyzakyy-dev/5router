@@ -562,7 +562,7 @@ mod tests {
     use super::*;
 
     // Expected values measured from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs`.
+    // the removed oracle crosscheck.
 
     #[test]
     fn glm_keys_its_rows_by_unit_then_type() {

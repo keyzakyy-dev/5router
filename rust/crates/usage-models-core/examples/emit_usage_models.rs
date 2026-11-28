@@ -1,5 +1,5 @@
 //! Emits the usage/token-refresh helper results for
-//! `tests/compat/usage-models-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

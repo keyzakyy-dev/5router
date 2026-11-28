@@ -135,7 +135,7 @@ mod tests {
     use super::*;
 
     /// Values produced by Next's own `parseRelativeUrl` (run under Node) for the
-    /// same inputs — see `tests/compat/next-trailing-slash-crosscheck.mjs`.
+    /// same inputs — see the removed oracle crosscheck.
     #[test]
     fn dot_segments_match_next() {
         for (input, want) in [

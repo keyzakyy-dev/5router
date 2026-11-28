@@ -1,4 +1,4 @@
-//! Crosscheck probe for `tests/compat/aws-credentials-crosscheck.mjs`.
+//! Crosscheck probe for the removed crosscheck harness.
 //!
 //! Reads `[{ credentials, env }]` on stdin and prints, per case, the mode, the
 //! region verdict, and the static-mode resolution — the same three answers the

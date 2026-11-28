@@ -1,5 +1,5 @@
 //! Emits `transformEventStreamToSSE` results for
-//! `tests/compat/kiro-executor-transform-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Each case is a list of scripted upstream byte chunks. The example feeds them
 //! the way the executor's reader loop does — one `push_bytes` per chunk, an idle

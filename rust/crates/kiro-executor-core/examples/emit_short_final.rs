@@ -1,5 +1,5 @@
 //! Emits `is_short_future_action` verdicts for
-//! `tests/compat/kiro-executor-short-final-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Inputs arrive as a JSON array on stdin so the JS oracle owns the case list.
 

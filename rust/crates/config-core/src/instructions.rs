@@ -3,7 +3,7 @@
 //! from `open-sse/config/appConstants.js`.
 //!
 //! All are pure literals, generated from the live JS modules by
-//! `tests/compat/gen-config-core-literals.mjs`. The BYTE length is what the
+//! the removed oracle crosscheck. The BYTE length is what the
 //! crosscheck pins: a dropped escape or a re-encoded character changes it.
 
 pub use crate::literals_generated::{
@@ -30,7 +30,7 @@ mod tests {
 
     #[test]
     fn literals_are_the_live_values() {
-        // Lengths are pinned by tests/compat/config-crosscheck.mjs against the
+        // Lengths are pinned by the removed oracle crosscheck against the
         // JS modules; here we assert they are non-empty and stable.
         assert!(CODEX_DEFAULT_INSTRUCTIONS.starts_with("You are Codex"));
         assert!(CODEX_DEFAULT_INSTRUCTIONS.len() > 10_000);

@@ -12,7 +12,7 @@
 //! * key order is preserved (the JS object order executors iterate);
 //! * the crosscheck compares `PROVIDERS[id]` **as a whole** against JS, so one
 //!   forgotten field fails loudly;
-//! * adding a provider is `node tests/compat/gen-providers.mjs`, not a merge
+//! * adding a provider is `node the removed oracle crosscheck`, not a merge
 //!   conflict in a 8k-line Rust literal.
 //!
 //! # What this crate is not

@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/router/link.jsx";
 import { Card } from "@/shared/components";
-import Image from "next/image";
+import Image from "@/router/image.jsx";
 
 /**
  * Clickable card for MITM tools — navigates to /dashboard/mitm on click.

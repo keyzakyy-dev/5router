@@ -1,6 +1,6 @@
 # Solución de problemas
 
-Problemas comunes y soluciones al usar 9Router.
+Problemas comunes y soluciones al usar 5Router.
 
 ---
 
@@ -78,7 +78,7 @@ Problemas comunes y soluciones al usar 9Router.
 **Soluciones:**
 
 1. **Refresh automático (por defecto):**
-   9Router refresca automáticamente los tokens. Espera 30 segundos y reintenta.
+   5Router refresca automáticamente los tokens. Espera 30 segundos y reintenta.
 
 2. **Reconexión manual:**
    ```
@@ -132,39 +132,39 @@ Problemas comunes y soluciones al usar 9Router.
 
 ## Connection Refused
 
-**Problema:** "ECONNREFUSED" o "Cannot connect to localhost:20128".
+**Problema:** "ECONNREFUSED" o "Cannot connect to localhost:60606".
 
 **Causas:**
-- 9Router no está ejecutándose
-- Puerto 20128 bloqueado
+- 5Router no está ejecutándose
+- Puerto 60606 bloqueado
 - Firewall bloqueando la conexión
 
 **Soluciones:**
 
-1. **Inicia 9Router:**
+1. **Inicia 5Router:**
    ```bash
-   9router
+   5router
    ```
    El dashboard debe abrir en http://localhost:3000
 
-2. **Verifica el puerto 20128:**
+2. **Verifica el puerto 60606:**
    ```bash
    # Verifica si el puerto está escuchando
-   lsof -i :20128
+   lsof -i :60606
    
    # O en Windows
-   netstat -ano | findstr :20128
+   netstat -ano | findstr :60606
    ```
 
 3. **Revisa el firewall:**
    - macOS: System Settings → Network → Firewall
    - Windows: Windows Defender Firewall → Allow app
-   - Linux: `sudo ufw allow 20128`
+   - Linux: `sudo ufw allow 60606`
 
 4. **Usa el endpoint en la nube:**
    Si localhost no funciona (ej. Cursor IDE):
    ```
-   Endpoint: https://9router.com/v1
+   Endpoint: <your-5router-endpoint>/v1
    ```
 
 ---
@@ -175,15 +175,15 @@ Problemas comunes y soluciones al usar 9Router.
 
 **Causas:**
 - Puerto 3000 ya en uso
-- 9Router crasheó
+- 5Router crasheó
 - Problemas de caché del navegador
 
 **Soluciones:**
 
-1. **Verifica si 9Router está ejecutándose:**
+1. **Verifica si 5Router está ejecutándose:**
    ```bash
    # Verifica el proceso
-   ps aux | grep 9router
+   ps aux | grep 5router
    
    # Verifica el puerto 3000
    lsof -i :3000
@@ -199,13 +199,13 @@ Problemas comunes y soluciones al usar 9Router.
    taskkill /PID <PID> /F
    ```
 
-3. **Reinicia 9Router:**
+3. **Reinicia 5Router:**
    ```bash
    # Detener
-   pkill -f 9router
+   pkill -f 5router
    
    # Iniciar
-   9router
+   5router
    ```
 
 4. **Limpia la caché del navegador:**
@@ -243,7 +243,7 @@ Problemas comunes y soluciones al usar 9Router.
 
 3. **Lista los modelos disponibles:**
    ```bash
-   curl http://localhost:20128/v1/models \
+   curl http://localhost:60606/v1/models \
      -H "Authorization: Bearer your-api-key"
    ```
 
@@ -338,7 +338,7 @@ Problemas comunes y soluciones al usar 9Router.
 
 4. **Prueba la API key:**
    ```bash
-   curl http://localhost:20128/v1/models \
+   curl http://localhost:60606/v1/models \
      -H "Authorization: Bearer 9r_your_key"
    ```
 
@@ -346,6 +346,6 @@ Problemas comunes y soluciones al usar 9Router.
 
 ## ¿Necesitas más ayuda?
 
-- **GitHub Issues:** [github.com/decolua/9router/issues](https://github.com/decolua/9router/issues)
-- **Documentación:** [9router.com/docs](https://9router.com/docs)
+- **GitHub Issues:** [keyzakyy-dev/5router/issues](https://github.com/keyzakyy-dev/5router/issues)
+- **Documentación:** 5router.com/docs
 - **FAQ:** [faq.md](faq.md)

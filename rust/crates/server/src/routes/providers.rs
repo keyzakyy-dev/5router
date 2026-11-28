@@ -108,7 +108,7 @@ fn err_json(status: StatusCode, message: &str) -> Response {
 /// browser. `accessToken`/`refreshToken`/`apiKey` are stripped on every other
 /// path, so that branch is an oversight rather than the intended contract: this
 /// port drops the PSD entirely on that branch. A credential is never weakened to
-/// match a source bug; `tests/compat/provider-response-crosscheck.mjs` records the
+/// match a source bug; the removed oracle crosscheck records the
 /// one field that differs and why.
 pub fn to_response(connection: &Value) -> Value {
     let mut safe = connection.as_object().cloned().unwrap_or_default();

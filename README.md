@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./images/9router.png?1" alt="5Router Dashboard" width="800"/>
+  <img src="./images/5router.png" alt="5Router Dashboard" width="800"/>
 
   # 5Router - FREE AI Router & Token Saver
 
@@ -7,13 +7,9 @@
 
   **Connect All AI Code Tools (Claude Code, Cursor, Antigravity, Copilot, Codex, Gemini, OpenCode, Cline, OpenClaw...) to 40+ AI Providers & 100+ Models.**
 
-  [![npm](https://img.shields.io/npm/v/9router.svg)](https://www.npmjs.com/package/9router)
-  [![Downloads](https://img.shields.io/npm/dm/9router.svg)](https://www.npmjs.com/package/9router)
-  [![License](https://img.shields.io/npm/l/9router.svg)](https://github.com/keyzakyy-dev/5router/blob/main/LICENSE)
+  [![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/keyzakyy-dev/5router/blob/main/LICENSE)
 
-<a href="https://trendshift.io/repositories/22628" target="_blank"><img src="https://trendshift.io/api/badge/repositories/22628" alt="decolua%2F9router | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
-
-[🚀 Quick Start](#-quick-start) • [💡 Features](#-key-features) • [📖 Setup](#-setup-guide) • [🌐 Website](https://9router.com)
+[🚀 Quick Start](#-quick-start) • [💡 Features](#-key-features) • [📖 Setup](#-setup-guide)
 
 [🇧🇷 Português (Brasil)](./i18n/README.pt-BR.md) • [🇻🇳 Tiếng Việt](./i18n/README.vi.md) • [🇨🇳 中文](./i18n/README.zh-CN.md) • [🇯🇵 日本語](./i18n/README.ja-JP.md) • [🇷🇺 Русский](./i18n/README.ru.md) • [🇹🇭 ไทย](./i18n/README.th.md) • [🇮🇷 فارسی](./i18n/README.fa_IR.md) • [🇮🇩 Indonesia](./i18n/README.id-ID.md) • [🇪🇸 Español](./i18n/README.es.md) • [🇫🇷 Français](./i18n/README.fr.md)
 
@@ -71,11 +67,13 @@ Result: Never stop coding, minimal cost + 20-40% token savings via RTK
 
 ## ⚡ Quick Start
 
-**1. Install globally:**
+**1. Run the CLI:**
+
+The `5router` package is not published to npm yet, so run it from a checkout:
 
 ```bash
-npm install -g 5router
-5router
+git clone https://github.com/keyzakyy-dev/5router.git
+cd 5router/cli && npm install && node cli.js
 ```
 
 🎉 Dashboard opens at `http://localhost:60606`
@@ -101,7 +99,7 @@ This repository package is private (`5router-app`), so source/Docker execution i
 
 ```bash
 cp .env.example .env
-npm install
+npm --prefix web install
 PORT=60606 NEXT_PUBLIC_BASE_URL=http://localhost:60606 npm run dev
 ```
 
@@ -1246,10 +1244,10 @@ Model: cc/claude-opus-4-7
 ### VPS Deployment
 
 ```bash
-# Clone and install
+# Clone and install (the backend is Rust; the dashboard is built by web/)
 git clone https://github.com/keyzakyy-dev/5router.git
 cd 5router
-npm install
+npm --prefix web install
 npm run build
 
 # Configure
@@ -1293,7 +1291,7 @@ docker run -d \
 
 → Open http://localhost:60606
 
-Port `60606` is 5Router's own port; 9Router keeps `20128`, so both can run side by side.
+Port `60606` is 5Router's own port; 5Router keeps `60606`, so both can run side by side.
 
 **Container defaults:**
 

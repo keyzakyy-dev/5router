@@ -169,7 +169,7 @@ mod tests {
     }
 
     /// A token minted by `jose` must verify here. This is the cross-compat shape;
-    /// the byte fixture is produced in `tests/compat/jwt-crosscheck.mjs`.
+    /// the byte fixture is produced in the removed oracle crosscheck.
     #[test]
     fn header_is_hs256_and_no_typ() {
         let token = create_dashboard_auth_token(Map::new(), KEY, 1);

@@ -1,4 +1,4 @@
-//! Emits the provider tables as JSON for `tests/compat/providers-crosscheck.mjs`.
+//! Emits the provider tables as JSON for the removed crosscheck harness.
 
 use provider_registry::{
     provider_media_json, provider_models_json, provider_oauth_json, providers_json,

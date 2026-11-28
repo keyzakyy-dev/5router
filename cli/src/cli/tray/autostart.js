@@ -3,8 +3,12 @@ const path = require("path");
 const os = require("os");
 const { execSync } = require("child_process");
 
-const APP_NAME = "9router";
-const APP_LABEL = "com.9router.autostart";
+// The rebrand must not overwrite the stock app's autostart entry
+// (~/.config/autostart/9router.desktop, ~/Library/LaunchAgents/com.9router.*,
+// %APPDATA%\...\Startup\9router.vbs). cli.js sets FIVEROUTER_APP_NAME before
+// requiring this module, so `--tray` started by hand is never affected.
+const APP_NAME = process.env.FIVEROUTER_APP_NAME || "9router";
+const APP_LABEL = `com.${APP_NAME}.autostart`;
 
 /**
  * Resolve the absolute path to this package's cli.js.

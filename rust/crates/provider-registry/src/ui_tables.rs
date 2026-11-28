@@ -1,5 +1,5 @@
 //! Generated from `src/shared/constants/providers.js` by
-//! `tests/compat/gen-provider-ui.mjs`. Do not edit by hand — the crosscheck
+//! the removed oracle crosscheck. Do not edit by hand — the crosscheck
 //! re-derives every row from the JS build.
 
 /// `AI_PROVIDERS` — id → UI entry.

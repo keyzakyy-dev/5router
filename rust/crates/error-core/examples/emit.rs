@@ -1,4 +1,4 @@
-//! Emits error-core results as JSON for `tests/compat/error-crosscheck.mjs`.
+//! Emits error-core results as JSON for the removed crosscheck harness.
 //!
 //! Key order is preserved in the emitted JSON, so the crosscheck compares both
 //! the structure and the serialised order.

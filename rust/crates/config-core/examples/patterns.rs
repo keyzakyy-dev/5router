@@ -1,4 +1,4 @@
-//! Bulk harness for `tests/compat/patterns-crosscheck.mjs`.
+//! Bulk harness for the removed crosscheck harness.
 //!
 //! Reads a JSON array of `[pattern, model]` pairs on stdin and prints a JSON
 //! array of booleans, one per pair, in order. Exists so the crosscheck can drive

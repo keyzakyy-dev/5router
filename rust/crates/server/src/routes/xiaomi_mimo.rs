@@ -1670,11 +1670,6 @@ const APP_PREFIXES: &[&str] = &[
 const APP_FILES: &[&str] = &[
     "/favicon.svg",
     "/favicon.ico",
-    "/file.svg",
-    "/globe.svg",
-    "/next.svg",
-    "/vercel.svg",
-    "/window.svg",
     "/sw.js",
     "/robots.txt",
     "/manifest.webmanifest",
@@ -2436,7 +2431,7 @@ mod tests {
 
     #[test]
     fn key_pair_round_trips_through_decrypt() {
-        // A real vector is cross-checked against Node in tests/compat; here the
+        // A real vector was cross-checked against the JS oracle at port time; here the
         // invariant: our own keypair decrypts a payload sealed the same way the
         // platform does (ephemeral X25519 + AES-256-GCM).
         let (pub_b64, priv_der) = generate_key_pair().unwrap();

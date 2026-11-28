@@ -10,7 +10,7 @@
 pub mod app;
 pub mod chat;
 pub mod cli;
-/// Generated `CLI_TOOLS` id list (`tests/compat/gen-cli-tool-ids.mjs`).
+/// Generated `CLI_TOOLS` id list (the removed oracle crosscheck).
 pub mod cli_tool_ids;
 pub mod config;
 pub mod guard;
@@ -20,7 +20,7 @@ pub mod relay_sources;
 pub mod routes;
 pub mod services;
 pub mod spa;
-/// Generated route table from `src/app/**/page.js` (`tests/compat/gen-spa-routes.mjs`).
+/// Generated route table from `src/app/**/page.js` (the removed oracle crosscheck).
 pub mod spa_routes;
 pub mod state;
 pub mod url_shape;

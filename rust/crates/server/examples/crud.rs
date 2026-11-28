@@ -1,5 +1,5 @@
 //! Emits the combos/keys route contracts as JSON for
-//! `tests/compat/crud-crosscheck.mjs`. Uses the real router over an in-memory DB.
+//! the removed crosscheck harness. Uses the real router over an in-memory DB.
 
 use std::sync::Arc;
 

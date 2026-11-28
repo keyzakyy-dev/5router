@@ -1,5 +1,5 @@
 //! Emits `openaiToVertexRequest` results for
-//! `tests/compat/translator-vertex-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use serde_json::{json, Value};
 use translator_openai_core::gemini::GeminiRequestContext;

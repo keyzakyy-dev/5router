@@ -1,4 +1,4 @@
-//! Bulk harness for `tests/compat/pattern-selection-crosscheck.mjs`.
+//! Bulk harness for the removed crosscheck harness.
 //!
 //! Reads a JSON array of model ids on stdin and prints a JSON array where each
 //! entry is the **pattern string** the resolver's ordered loop would pick, or

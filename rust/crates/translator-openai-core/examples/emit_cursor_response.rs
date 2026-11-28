@@ -1,5 +1,5 @@
 //! Emits `cursorToOpenAIResponse` results for
-//! `tests/compat/translator-cursor-response-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use serde_json::{json, Value};
 use translator_openai_core::cursor_response::cursor_to_openai_response;

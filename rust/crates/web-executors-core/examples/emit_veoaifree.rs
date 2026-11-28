@@ -1,4 +1,4 @@
-//! Emits the Rust results for `tests/compat/veoaifree-crosscheck.mjs`.
+//! Emits the Rust results for the removed crosscheck harness.
 
 use std::io::Read;
 

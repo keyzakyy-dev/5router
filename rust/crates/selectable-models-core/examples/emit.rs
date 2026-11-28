@@ -1,5 +1,5 @@
 //! Emits `selectable-models-core` results for
-//! `tests/compat/selectable-models-crosscheck.mjs`. Every row carries its input
+//! the removed crosscheck harness. Every row carries its input
 //! so the crosscheck replays the same call against the live JS module.
 //!
 //!   cargo run -q -p selectable-models-core --example emit

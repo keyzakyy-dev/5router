@@ -1,5 +1,5 @@
 //! Emits `injectReasoningContent` results for
-//! `tests/compat/reasoning-inject-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

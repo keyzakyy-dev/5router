@@ -1,4 +1,4 @@
-//! Crosscheck probe for `tests/compat/usage-proxy-crosscheck.mjs`.
+//! Crosscheck probe for the removed crosscheck harness.
 //!
 //! Reads `{ urls, noProxy, proxies }` on stdin and prints the two pure decisions
 //! `proxyAwareFetch` branches on, in the cartesian order the script builds.

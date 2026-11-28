@@ -1,5 +1,5 @@
 //! Emits proxy-pool-selection-core results for
-//! `tests/compat/proxy-pool-selection-crosscheck.mjs`. Every row carries its
+//! the removed crosscheck harness. Every row carries its
 //! input so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p proxy-pool-selection-core --example emit

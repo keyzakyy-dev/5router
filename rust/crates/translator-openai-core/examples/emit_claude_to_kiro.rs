@@ -1,5 +1,5 @@
 //! Emits `claudeToKiroRequest` results for
-//! `tests/compat/translator-claude-to-kiro-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Stores, clock and UUID are pinned so both sides see the same values.
 

@@ -1,5 +1,5 @@
 //! Emits `combo.js` / `systemoneRouter.js` / `accountFallback.js` results for
-//! `tests/compat/combo-core-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::collections::BTreeSet;
 use std::io::Read;

@@ -1,5 +1,5 @@
 //! Emits the `runtimeConfig.js` remainder for
-//! `tests/compat/runtime-config-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

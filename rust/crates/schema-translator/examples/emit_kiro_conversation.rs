@@ -1,5 +1,5 @@
 //! Emits `kiroConversation` results for
-//! `tests/compat/kiro-conversation-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use schema_translator::concerns::kiro_conversation::*;
 use serde_json::{json, Value};

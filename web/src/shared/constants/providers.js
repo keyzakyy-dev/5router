@@ -1,5 +1,5 @@
 // Provider definitions
-import REGISTRY from "open-sse/providers/registry/index.js";
+import REGISTRY from "@/lib/spa-data/providers/registry/index.js";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay.js";
 
 const MEDIA_ENTRY_KEYS = [

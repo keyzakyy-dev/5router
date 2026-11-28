@@ -1,5 +1,5 @@
 //! Emits `openaiToClaudeResponse` results for
-//! `tests/compat/translator-openai-to-claude-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use serde_json::{json, Value};
 use translator_openai_core::openai_to_claude::{openai_to_claude_response, ClaudeStreamState};

@@ -1,4 +1,4 @@
-//! Emits db-version-core results as JSON for `tests/compat/db-version-crosscheck.mjs`.
+//! Emits db-version-core results as JSON for the removed crosscheck harness.
 //!
 //! Timezone cases: the caller passes local components computed from an instant,
 //! so the same instant in three zones produces three different slugs. The

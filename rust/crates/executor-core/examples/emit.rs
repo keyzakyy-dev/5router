@@ -1,5 +1,5 @@
 //! Emits `buildUrl`/`buildHeaders`/`transformRequest` results for
-//! `tests/compat/executor-crosscheck.mjs`. Provider ids arrive as argv[1] (JSON
+//! the removed crosscheck harness. Provider ids arrive as argv[1] (JSON
 //! array) so the crosscheck decides the set instead of the example guessing.
 
 use executor_core::{

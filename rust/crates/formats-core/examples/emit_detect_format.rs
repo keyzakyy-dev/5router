@@ -1,4 +1,4 @@
-//! Emits `detectFormat` results for `tests/compat/detect-format-crosscheck.mjs`.
+//! Emits `detectFormat` results for the removed crosscheck harness.
 
 use std::io::Read;
 

@@ -1,5 +1,5 @@
 //! Generated from `open-sse/providers/registry/index.js` by
-//! `tests/compat/gen-provider-aliases.mjs`. Do not edit by hand.
+//! the removed oracle crosscheck. Do not edit by hand.
 
 /// `ALIAS_TO_PROVIDER_ID` — every id, `alias` and `aliases[]` entry mapped to its id.
 pub const ALIAS_TO_PROVIDER_ID: &[(&str, &str)] = &[

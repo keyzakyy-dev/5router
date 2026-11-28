@@ -141,7 +141,7 @@ mod tests {
     }
 
     // Every expected value below came from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs`.
+    // the removed oracle crosscheck.
     #[test]
     fn month_end_days_are_clamped_not_rolled_over() {
         let add = |start: &str, months: i64| {

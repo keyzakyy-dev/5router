@@ -361,7 +361,7 @@ mod tests {
     use super::*;
 
     // Expected values measured from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs`.
+    // the removed oracle crosscheck.
 
     #[test]
     fn refill_detection_uses_the_gap_between_cycle_and_validity() {

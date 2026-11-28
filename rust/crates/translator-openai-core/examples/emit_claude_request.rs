@@ -1,5 +1,5 @@
 //! Emits `openaiToClaudeRequest` / `openaiToClaudeRequestForAntigravity`
-//! results for `tests/compat/translator-claude-request-crosscheck.mjs`.
+//! results for the removed crosscheck harness.
 //!
 //! Inputs are fixed literals mirrored by the JS side, so both run the same
 //! bodies. Output is the whole request body, key order included.

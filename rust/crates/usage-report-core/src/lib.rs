@@ -801,7 +801,7 @@ fn now_millis() -> i64 {
 mod tests {
     use super::*;
 
-    /// `getAntigravityModelQuota` — pinned from `tests/compat/usage-report-crosscheck.mjs`
+    /// `getAntigravityModelQuota` — pinned from the removed oracle crosscheck
     /// (20 quota + 12 family cases against the live
     /// `src/sse/services/antigravityQuota.js`).
     #[test]
@@ -859,7 +859,7 @@ mod tests {
     }
 
     /// Every expected value below came from the live source via
-    /// `tests/compat/usage-report-crosscheck.mjs`.
+    /// the removed oracle crosscheck.
     #[test]
     fn credits_accept_only_plain_non_negative_integers() {
         assert_eq!(parse_credits(Some(&json!("12"))), Some(BigInt::from(12)));

@@ -35,7 +35,6 @@ Everything else mirrors or reads it:
 | `package.json` | the source of truth |
 | `cli/package.json`, `web/package.json` | kept equal to the product version |
 | `web/src/shared/constants/config.js` | reads `package.json` (Vite aliases the path) |
-| `src/app/api/version/route.js` | reads `package.json` |
 | Rust `GET /api/version`, `--version` | `APP_VERSION` env, else reads `package.json`, else `config::DEFAULT_APP_VERSION` |
 | `rust/crates/server/src/config.rs` `DEFAULT_APP_VERSION` | literal fallback, must mirror `package.json` |
 | `Dockerfile` `ARG APP_VERSION` default | build proxy default, must mirror `package.json`; CI overrides it with the release tag |

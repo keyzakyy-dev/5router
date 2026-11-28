@@ -1,4 +1,4 @@
-//! Crosscheck probe for `tests/compat/antigravity-quota-crosscheck.mjs`.
+//! Crosscheck probe for the removed crosscheck harness.
 //!
 //! Reads `{ now, entries, families }` on stdin and writes the Rust verdicts:
 //! `blocks` for each cached entry, and `family_resolved`/`family_blocks` for

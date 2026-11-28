@@ -233,10 +233,13 @@ export function getNavigation(lang) {
 
 // Static config (logo, urls, default English nav for backward compatibility).
 export const DOCS_CONFIG = {
-  title: "9Router Documentation",
+  title: "5Router Documentation",
   description: "Smart AI model router - Maximize subscriptions, minimize costs",
-  logo: "9Router",
-  appUrl: "https://9router.com",
-  githubUrl: "https://github.com/decolua/9router",
+  logo: "5Router",
+  // 5Router has no public domain yet, so there is no app link to point at.
+  // Leaving `appUrl` empty hides the header link instead of sending readers to
+  // the upstream 9Router service. Set it once a 5Router domain exists.
+  appUrl: "",
+  githubUrl: "https://github.com/keyzakyy-dev/5router",
   navigation: getNavigation(DEFAULT_LANG)
 };

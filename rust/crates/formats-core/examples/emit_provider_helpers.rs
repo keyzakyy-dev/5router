@@ -1,5 +1,5 @@
 //! Emits `provider.js` helper results for
-//! `tests/compat/provider-helpers-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

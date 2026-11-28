@@ -1,6 +1,6 @@
 //! Emits `translator-openai-core` results for
-//! `tests/compat/translator-ollama-crosscheck.mjs` and
-//! `tests/compat/translator-commandcode-crosscheck.mjs`.
+//! the removed crosscheck harness and
+//! the removed crosscheck harness.
 //!
 //! Inputs are fixed literals mirrored by the JS side. The clock is the same
 //! constant on both sides (`Date.now` is stubbed there), because ids and

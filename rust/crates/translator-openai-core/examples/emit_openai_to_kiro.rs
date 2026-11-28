@@ -1,5 +1,5 @@
 //! Emits `openaiToKiroRequest` results for
-//! `tests/compat/translator-openai-to-kiro-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! The stores, clock and UUID are pinned so both sides see the same values. The
 //! `new Date().toISOString()` timestamp is compared too, which pins the

@@ -1,5 +1,11 @@
-name: Deploy GitBook to 9router.github.io
+name: Build GitBook (5Router)
 
+# Deploy is DISABLED on purpose. The upstream workflow pushed the built site to
+# `9router/9router.github.io` with the upstream deploy key, which writes into a
+# repository 5Router does not own. No 5Router pages target (repository, deploy
+# key, or domain) exists yet, so this job only builds the static export and
+# uploads it as an artifact. Re-enable a deploy step once the 5Router target is
+# confirmed — do not point external_repository at the upstream project.
 on:
   push:
     branches: [main, master]
@@ -13,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-deploy:
+  build:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -37,14 +43,8 @@ jobs:
       - name: Add .nojekyll
         run: touch out/.nojekyll
 
-      - name: Deploy to 9router.github.io
-        uses: peaceiris/actions-gh-pages@v4
+      - name: Upload static export
+        uses: actions/upload-artifact@v4
         with:
-          deploy_key: ${{ secrets.GH_PAGES_DEPLOY_KEY }}
-          external_repository: 9router/9router.github.io
-          publish_branch: main
-          publish_dir: gitbook/out
-          force_orphan: true
-          user_name: github-actions[bot]
-          user_email: github-actions[bot]@users.noreply.github.com
-          commit_message: "deploy: ${{ github.sha }}"
+          name: gitbook-export
+          path: gitbook/out

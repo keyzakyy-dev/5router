@@ -1,6 +1,6 @@
 # Empezar
 
-Pon en marcha 9Router en 5 minutos y comienza a enrutar solicitudes de IA de forma inteligente.
+Pon en marcha 5Router en 5 minutos y comienza a enrutar solicitudes de IA de forma inteligente.
 
 ---
 
@@ -9,7 +9,7 @@ Pon en marcha 9Router en 5 minutos y comienza a enrutar solicitudes de IA de for
 ### 1. Instalar
 
 ```bash
-npm install -g 9router
+npm install -g 5router
 ```
 
 **Requisitos:** Node.js 20+ ([Detalles de instalación](getting-started/installation.md))
@@ -17,10 +17,10 @@ npm install -g 9router
 ### 2. Iniciar
 
 ```bash
-9router
+5router
 ```
 
-🎉 **El dashboard se abre automáticamente** en `http://localhost:20128`
+🎉 **El dashboard se abre automáticamente** en `http://localhost:60606`
 
 - Contraseña por defecto: `123456` (cámbiala en el dashboard)
 - API key generada automáticamente
@@ -43,7 +43,7 @@ Dashboard → Providers → Connect [Provider]
 **Ejemplo: Claude Code**
 1. Clic en "Connect Claude Code"
 2. Inicia sesión con tu cuenta de Claude
-3. Autoriza 9Router
+3. Autoriza 5Router
 4. ✅ ¡Listo! Usa el modelo: `cc/claude-opus-4-5-20251101`
 
 #### Opción B: API Key (Proveedores baratos)
@@ -83,14 +83,14 @@ Dashboard → Providers → Connect [Free Provider]
 
 ## 4. Usar en herramientas CLI
 
-Apunta tu herramienta de codificación a 9Router:
+Apunta tu herramienta de codificación a 5Router:
 
 ### Cursor IDE
 
 ```
 Settings → Models → Advanced:
-  OpenAI API Base URL: http://localhost:20128/v1
-  OpenAI API Key: [desde el dashboard de 9router]
+  OpenAI API Base URL: http://localhost:60606/v1
+  OpenAI API Key: [desde el dashboard de 5router]
   Model: cc/claude-opus-4-5-20251101
 ```
 
@@ -100,8 +100,8 @@ Edita `~/.claude/config.json`:
 
 ```json
 {
-  "anthropic_api_base": "http://localhost:20128/v1",
-  "anthropic_api_key": "your-9router-api-key"
+  "anthropic_api_base": "http://localhost:60606/v1",
+  "anthropic_api_key": "your-5router-api-key"
 }
 ```
 
@@ -109,7 +109,7 @@ Edita `~/.claude/config.json`:
 
 ```
 Provider: OpenAI Compatible
-Base URL: http://localhost:20128/v1
+Base URL: http://localhost:60606/v1
 API Key: [desde el dashboard]
 Model: cc/claude-opus-4-5-20251101
 ```
@@ -117,8 +117,8 @@ Model: cc/claude-opus-4-5-20251101
 ### Codex CLI
 
 ```bash
-export OPENAI_BASE_URL="http://localhost:20128"
-export OPENAI_API_KEY="your-9router-api-key"
+export OPENAI_BASE_URL="http://localhost:60606"
+export OPENAI_API_KEY="your-5router-api-key"
 
 codex "your prompt"
 ```
@@ -242,6 +242,6 @@ Rutina diaria:
 
 ## ¿Necesitas ayuda?
 
-- **Sitio web**: [9router.com](https://9router.com)
-- **GitHub**: [github.com/decolua/9router](https://github.com/decolua/9router)
-- **Issues**: [github.com/decolua/9router/issues](https://github.com/decolua/9router/issues)
+- **Sitio web**: 5router.com
+- **GitHub**: [keyzakyy-dev/5router](https://github.com/keyzakyy-dev/5router)
+- **Issues**: [keyzakyy-dev/5router/issues](https://github.com/keyzakyy-dev/5router/issues)

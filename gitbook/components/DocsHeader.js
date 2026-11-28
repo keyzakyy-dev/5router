@@ -34,16 +34,18 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
           <div className="flex items-center gap-2 sm:gap-3">
             <LanguageSwitcher currentLang={lang} />
 
-            {/* Go to App */}
-            <Link
-              href={DOCS_CONFIG.appUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-[#E68A6E] text-white rounded-lg font-medium hover:bg-[#d67a5e] transition-colors text-sm"
-            >
-              <span className="hidden sm:inline">{t(lang, "goToApp")}</span>
-              <ExternalLink className="w-4 h-4" />
-            </Link>
+            {/* Go to App — hidden while 5Router has no public domain. */}
+            {DOCS_CONFIG.appUrl ? (
+              <Link
+                href={DOCS_CONFIG.appUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-[#E68A6E] text-white rounded-lg font-medium hover:bg-[#d67a5e] transition-colors text-sm"
+              >
+                <span className="hidden sm:inline">{t(lang, "goToApp")}</span>
+                <ExternalLink className="w-4 h-4" />
+              </Link>
+            ) : null}
           </div>
         </div>
       </header>

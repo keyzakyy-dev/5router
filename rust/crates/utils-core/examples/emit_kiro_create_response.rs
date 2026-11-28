@@ -1,5 +1,5 @@
 //! Emits `kiroCreateResponse.js` results for
-//! `tests/compat/kiro-create-response-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

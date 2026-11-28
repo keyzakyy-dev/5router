@@ -1,4 +1,4 @@
-//! Emits tool-deduper-core results for `tests/compat/tool-deduper-crosscheck.mjs`.
+//! Emits tool-deduper-core results for the removed crosscheck harness.
 //! Every row carries its input so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p tool-deduper-core --example emit

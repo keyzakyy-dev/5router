@@ -1,4 +1,4 @@
-//! JSON harness for `tests/compat/formats-crosscheck.mjs`.
+//! JSON harness for the removed crosscheck harness.
 //!
 //!   cargo run -q -p formats-core --example emit
 //!   cargo run -q -p formats-core --example emit -- detect <pathname> [<body_json>]

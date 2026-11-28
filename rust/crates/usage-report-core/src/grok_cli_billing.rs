@@ -507,7 +507,7 @@ mod tests {
     use super::*;
 
     // Expected values came from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs`.
+    // the removed oracle crosscheck.
 
     #[test]
     fn unwrap_reads_val_objects_and_falls_back() {

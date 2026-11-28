@@ -1,5 +1,5 @@
 //! Emits `stripUnsupportedModalities` results for
-//! `tests/compat/modality-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Cases arrive on stdin as `{name, body, format, caps}`; the mutated body and
 //! the boolean are both reported, so mutation parity is checked too.

@@ -1,5 +1,5 @@
 //! Emits `rtk-filters-core` results as JSON for
-//! `tests/compat/rtk-filters-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Corpus: one shared list of inputs is run through every filter by both sides,
 //! plus per-filter inputs. Output is a JSON object keyed by filter name, so the

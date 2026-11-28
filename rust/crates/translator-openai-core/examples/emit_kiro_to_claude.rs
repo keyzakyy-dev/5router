@@ -1,5 +1,5 @@
 //! Emits `kiroToClaudeResponse` results for
-//! `tests/compat/translator-kiro-to-claude-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use serde_json::{json, Map, Value};
 use translator_openai_core::kiro_to_claude::{

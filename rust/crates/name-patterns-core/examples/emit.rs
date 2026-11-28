@@ -1,4 +1,4 @@
-//! Emits name-patterns-core results for `tests/compat/name-patterns-crosscheck.mjs`.
+//! Emits name-patterns-core results for the removed crosscheck harness.
 //! Each row carries its input so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p name-patterns-core --example emit

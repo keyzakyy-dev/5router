@@ -1,5 +1,5 @@
 //! Emits `grok_quota_frame_core` results for
-//! `tests/compat/grok-quota-frame-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

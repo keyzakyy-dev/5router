@@ -452,6 +452,33 @@ fn opencode_post(body: &Value) -> Response {
     }
 }
 
+/// `PATCH /api/cli-tools/opencode-settings` — the source's `clearActiveModel`
+/// contract: an absent config file is a success, and only a `9router/`-prefixed
+/// active model is cleared (the model list is kept).
+fn opencode_patch(body: &Value) -> Response {
+    let path = opencode_path();
+    let Some(mut config) = read_json(&path) else {
+        return Json(json!({ "success": true, "message": "No config file found" })).into_response();
+    };
+    if body.get("clearActiveModel").and_then(Value::as_bool) == Some(true) {
+        let is_5router = config
+            .get("model")
+            .and_then(Value::as_str)
+            .map(|m| m.starts_with("9router/") || m.starts_with("5router/"))
+            .unwrap_or(false);
+        if is_5router {
+            config["model"] = Value::String(String::new());
+        }
+    }
+    match write_json(&path, &config) {
+        Ok(()) => Json(json!({ "success": true, "message": "Settings updated" })).into_response(),
+        Err(_) => err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to patch settings",
+        ),
+    }
+}
+
 fn opencode_delete() -> Response {
     let path = opencode_path();
     let Some(mut config) = read_json(&path) else {
@@ -855,7 +882,10 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
                 .post(move |body: Bytes| async move {
                     tool_post(State(s2), AxumPath(id.to_string()), body).await
                 })
-                .delete(move || async move { tool_delete(AxumPath(id.to_string())).await }),
+                .delete(move || async move { tool_delete(AxumPath(id.to_string())).await })
+                .patch(move |body: Bytes| async move {
+                    tool_patch(AxumPath(id.to_string()), body).await
+                }),
         );
     }
     router
@@ -906,10 +936,7 @@ const STATUS_TOOL_IDS: &[&str] = &[
 
 async fn all_statuses() -> Response {
     let mut out = Map::new();
-    for tool in TOOLS
-        .iter()
-        .filter(|t| STATUS_TOOL_IDS.contains(&t.id))
-    {
+    for tool in TOOLS.iter().filter(|t| STATUS_TOOL_IDS.contains(&t.id)) {
         out.insert(tool.id.to_string(), tool_status(tool));
     }
     Json(Value::Object(out)).into_response()
@@ -972,6 +999,18 @@ async fn tool_post(
         "codex" => codex_post(&body),
         "opencode" => opencode_post(&body),
         _ => generic_post(&state, def, &body),
+    }
+}
+
+async fn tool_patch(AxumPath(tool): AxumPath<String>, body: Bytes) -> Response {
+    let qualified = tool.strip_suffix("-settings").unwrap_or(&tool).to_string();
+    let Some(def) = find_tool(&qualified) else {
+        return err_json(StatusCode::NOT_FOUND, "Unknown CLI tool");
+    };
+    let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    match def.id {
+        "opencode" => opencode_patch(&body),
+        _ => err_json(StatusCode::METHOD_NOT_ALLOWED, "PATCH is not supported"),
     }
 }
 

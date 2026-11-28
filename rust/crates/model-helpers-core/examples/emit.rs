@@ -1,4 +1,4 @@
-//! Emits model-helpers-core results for `tests/compat/model-helpers-crosscheck.mjs`.
+//! Emits model-helpers-core results for the removed crosscheck harness.
 //! Every row carries its input so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p model-helpers-core --example emit

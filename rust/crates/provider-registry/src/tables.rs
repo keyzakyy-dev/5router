@@ -1,4 +1,4 @@
-//! Generated from `open-sse/providers/index.js` by `tests/compat/gen-providers.mjs`.
+//! Generated from `open-sse/providers/index.js` by the removed oracle crosscheck.
 //! Do not edit by hand — the crosscheck re-derives every row from the JS build.
 
 pub const PROVIDERS: &[(&str, &str)] = &[

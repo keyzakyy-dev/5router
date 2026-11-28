@@ -1,4 +1,4 @@
-//! Emits usage-core results for `tests/compat/usage-crosscheck.mjs`.
+//! Emits usage-core results for the removed crosscheck harness.
 //! Each row carries its input so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p usage-core --example emit
@@ -180,7 +180,7 @@ fn main() {
 
     // --- usageTracking (ADR-058) -------------------------------------------
     // Each block emits its inputs and outputs in lockstep with the JS list in
-    // `tests/compat/usage-tracking-crosscheck.mjs`.
+    // the removed crosscheck harness.
     use usage_core::tracking::*;
 
     let buffer_cases: Vec<Value> = vec![

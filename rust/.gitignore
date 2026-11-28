@@ -1,1 +1,5 @@
 /target
+
+# Runtime DATA_DIR artifacts written by tests that start the server with
+# `data_dir: ":memory:"` (tunnel/pxpipe files land in cwd).
+/:memory:

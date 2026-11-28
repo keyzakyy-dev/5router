@@ -1,5 +1,5 @@
 //! Emits Cursor protobuf request frames for
-//! `tests/compat/cursor-protobuf-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Ids and the metadata timestamp are injected so the bytes are comparable.
 

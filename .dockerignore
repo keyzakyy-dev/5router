@@ -7,12 +7,13 @@
 **/.vscode
 
 # Dependencies and build output
-node_modules
-.next
+**/node_modules
 out
 build
 dist
 coverage
+# Rust build cache — multi-GB, rebuilt inside the builder stage.
+rust/target
 
 # Runtime data and logs
 data

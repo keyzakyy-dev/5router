@@ -1,5 +1,5 @@
 //! Emits `browserProfileCache.js` results for
-//! `tests/compat/browser-profile-cache-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Pruning is a filesystem effect, so the case supplies a directory the harness
 //! built; both sides prune their own copy and the resulting tree + result object

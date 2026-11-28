@@ -1,5 +1,5 @@
 //! Emits `provider-icon-core` results for
-//! `tests/compat/provider-icon-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //!   cargo run -q -p provider-icon-core --example emit
 

@@ -1,4 +1,4 @@
-//! JSON harness for `tests/compat/cursor-checksum-crosscheck.mjs`.
+//! JSON harness for the removed crosscheck harness.
 //!
 //!   cargo run -q -p cursor-checksum-core --example emit
 //!   cargo run -q -p cursor-checksum-core --example emit -- checksum <now_ms> <machine_id>

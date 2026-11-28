@@ -315,7 +315,7 @@ mod tests {
     use super::*;
 
     // Expected values measured from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs` (stubbed fetches).
+    // the removed oracle crosscheck (stubbed fetches).
 
     #[test]
     fn the_plan_label_only_upper_cases_the_first_letter() {

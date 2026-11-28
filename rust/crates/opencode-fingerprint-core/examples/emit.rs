@@ -1,5 +1,5 @@
 //! Emits `opencode-fingerprint-core` results as JSON for
-//! `tests/compat/opencode-fingerprint-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Environment values are fixed here and passed to the JS side through its own
 //! process env, so both implementations interpolate the same strings.

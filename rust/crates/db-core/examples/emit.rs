@@ -1,4 +1,4 @@
-//! Emits db-core results as JSON for `tests/compat/db-crosscheck.mjs`.
+//! Emits db-core results as JSON for the removed crosscheck harness.
 //!
 //! The JSON cases carry `null`/`missing` explicitly so the crosscheck can prove
 //! that both map to the same Rust input — that equivalence is the whole reason

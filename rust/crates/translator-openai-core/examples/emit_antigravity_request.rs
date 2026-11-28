@@ -1,5 +1,5 @@
 //! Emits `antigravityToOpenAIRequest` results for
-//! `tests/compat/translator-antigravity-request-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use serde_json::{json, Value};
 use translator_openai_core::antigravity_request::antigravity_to_openai_request;

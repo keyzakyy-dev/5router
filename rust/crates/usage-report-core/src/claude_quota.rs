@@ -277,7 +277,7 @@ mod tests {
     use super::*;
 
     // Expected values measured from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs`.
+    // the removed oracle crosscheck.
 
     #[test]
     fn grants_need_eligible_and_an_array() {

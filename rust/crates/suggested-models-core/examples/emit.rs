@@ -1,5 +1,5 @@
 //! Emits `suggested-models-core` results for
-//! `tests/compat/suggested-models-crosscheck.mjs`: the proxy URL, the cache
+//! the removed crosscheck harness: the proxy URL, the cache
 //! policy across a timeline, and the `json.data ?? []` shapes.
 //!
 //!   cargo run -q -p suggested-models-core --example emit

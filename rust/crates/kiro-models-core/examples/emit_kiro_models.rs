@@ -1,5 +1,5 @@
 //! Emits the Kiro model-catalog helper results for
-//! `tests/compat/kiro-models-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

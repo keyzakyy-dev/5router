@@ -1,5 +1,5 @@
 //! Emits `webIdentity.js` + `grokTlsClient.js` pure results for
-//! `tests/compat/web-identity-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

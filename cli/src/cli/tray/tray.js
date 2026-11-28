@@ -2,6 +2,10 @@ const { exec, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
+// Distinct label so the rebrand's tray is tellable from the stock app's.
+// cli.js exports FIVEROUTER_APP_NAME; a direct require keeps the stock name.
+const APP_LABEL = process.env.FIVEROUTER_APP_NAME === "5router" ? "5Router" : "9Router";
+
 let trayInstance = null;
 let isWinTray = false;
 
@@ -66,7 +70,7 @@ function initTray(options) {
  */
 function buildMenuItems(port, autostartEnabled) {
   return [
-    { title: `9Router (Port ${port})`, tooltip: "Server is running", enabled: false },
+    { title: `${APP_LABEL} (Port ${port})`, tooltip: "Server is running", enabled: false },
     { title: "Open Dashboard", tooltip: "Open in browser", enabled: true },
     {
       title: autostartEnabled ? "✓ Auto-start Enabled" : "Enable Auto-start",
@@ -129,7 +133,7 @@ function initWindowsTray(options) {
 
     trayInstance = initWinTray({
       iconPath,
-      tooltip: `9Router - Port ${port}`,
+      tooltip: `${APP_LABEL} - Port ${port}`,
       items,
       onClick: (index) => {
         handleClick(index, options, (newEnabled) => {
@@ -265,7 +269,7 @@ function initUnixTray(options) {
       // because template mode only uses the alpha channel.
       isTemplateIcon: false,
       title: "",
-      tooltip: `9Router - Port ${port}`,
+      tooltip: `${APP_LABEL} - Port ${port}`,
       items
     };
 

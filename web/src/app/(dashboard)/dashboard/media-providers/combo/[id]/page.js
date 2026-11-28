@@ -1,8 +1,8 @@
 "use client";
 
-import { useParams, notFound, useRouter } from "next/navigation";
+import { useParams, notFound, useRouter } from "@/router/router.js";
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import Link from "@/router/link.jsx";
 import { Card, Button, Input, Toggle, ModelSelectModal } from "@/shared/components";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS } from "@/shared/constants/providers";

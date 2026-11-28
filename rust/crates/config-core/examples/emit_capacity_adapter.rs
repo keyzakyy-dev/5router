@@ -1,5 +1,5 @@
 //! Emits `capacityAdapter.js` results for
-//! `tests/compat/capacity-adapter-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Capability lookups are injected from the case (`caps` table), so this example
 //! never reads a real registry.

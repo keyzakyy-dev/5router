@@ -1,4 +1,4 @@
-//! Generated from `src/app/**/page.js` by `tests/compat/gen-spa-routes.mjs`.
+//! Generated from `src/app/**/page.js` by the removed oracle crosscheck.
 //! Do not edit by hand — run that script after adding a page; `--check` fails
 //! when this file is stale.
 

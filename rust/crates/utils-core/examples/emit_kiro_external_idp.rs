@@ -1,5 +1,5 @@
 //! Emits `kiro_external_idp` results for
-//! `tests/compat/kiro-external-idp-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

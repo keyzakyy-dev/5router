@@ -77,7 +77,10 @@ pub fn headroom_router() -> Router<Arc<AppState>> {
                 .post(headroom_proxy)
                 .put(headroom_proxy)
                 .patch(headroom_proxy)
-                .delete(headroom_proxy),
+                .delete(headroom_proxy)
+                // The source re-exports the same handler as OPTIONS/HEAD.
+                .head(headroom_proxy)
+                .options(headroom_proxy),
         )
 }
 

@@ -140,14 +140,16 @@ export const CLI_TOOLS = {
     name: "GitHub Copilot",
     image: "/providers/copilot.png",
     color: "#1F6FEB",
-    description: "GitHub Copilot in VS Code via 5Router extension",
+    description: "GitHub Copilot in VS Code via an OpenAI-compatible provider",
     configType: "guide",
-    docsUrl: "https://marketplace.visualstudio.com/items?itemName=hotrungnhan.9router-for-github-copilot",
+    // No 5Router-owned Copilot extension exists. The Marketplace extension that
+    // upstream linked is third-party (hotrungnhan/9router-for-github-copilot), so
+    // it is not advertised here; the manual base-URL setup below works without it.
     guideSteps: [
       {
         step: 1,
-        title: "Install Extension",
-        desc: "In VS Code, open Extensions (Ctrl+Shift+X or Cmd+Shift+X), search for '5Router for Github Copilot' and click Install.",
+        title: "Point Copilot at 5Router",
+        desc: "No 5Router extension is published yet. Open your Copilot Chat model settings and choose a BYOK/OpenAI-compatible provider instead of installing an extension.",
       },
       {
         step: 2,

@@ -1,5 +1,5 @@
 //! Emits `combo.js` pure-helper results for
-//! `tests/compat/combo-helpers-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

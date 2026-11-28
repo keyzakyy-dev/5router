@@ -1,5 +1,5 @@
 //! Emits integrity verdicts for
-//! `tests/compat/kiro-executor-integrity-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Each case is `{output, diagnostics}` — the shape `readIntegrityAttempt`
 //! assembles after reading a stream — plus optional retry-attempt state.

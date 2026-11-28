@@ -1,5 +1,5 @@
 //! Emits `/v1/messages/count_tokens` estimates for
-//! `tests/compat/count-tokens-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

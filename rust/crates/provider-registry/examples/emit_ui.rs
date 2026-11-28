@@ -1,5 +1,5 @@
 //! `emit_ui` — dumps the UI-facing provider tables and the classification
-//! results for `tests/compat/provider-ui-crosscheck.mjs`.
+//! results for the removed crosscheck harness.
 
 use serde_json::{json, Map, Value};
 

@@ -1,9 +1,9 @@
 {
-  "name": "9router",
-  "version": "0.5.123",
-  "description": "9Router CLI - Start and manage 9Router server",
+  "name": "5router",
+  "version": "0.1.0",
+  "description": "5Router CLI - Start and manage the 5Router server",
   "bin": {
-    "9router": "./cli.js"
+    "5router": "./cli.js"
   },
   "files": [
     "cli.js",

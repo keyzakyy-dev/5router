@@ -16,9 +16,7 @@ web/dist/
 # testing
 /coverage
 
-# next.js
-/.next/
-/.next-cli-build/
+# build output
 /out/
 cli/.build-home/
 product
@@ -29,13 +27,6 @@ product
 # misc
 .DS_Store
 *.pem
-
-# local spike certificates (regenerate with tests/spike/provider-stub/gen-certs.sh)
-tests/spike/provider-stub/*.key
-tests/spike/provider-stub/*.pem
-tests/spike/provider-stub/*.crt
-tests/spike/provider-stub/*.csr
-tests/spike/provider-stub/*.srl
 
 # debug
 npm-debug.log*
@@ -52,7 +43,6 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
-next-env.d.ts
 
 .bin/*
 data/
@@ -62,7 +52,6 @@ source/*
 docs/*
 !docs/ARCHITECTURE.md
 test/*
-open-sse/test/*
 RM.vn.md
 RM.md
 cursor/*
@@ -70,7 +59,10 @@ PUBLIC.md
 Thanks.md
 PUBLIC.en.md
 PR/*
-package-lock.json
+# Lockfiles ARE committed for the packages that ship (web/ is installed with
+# `npm ci` by the Dockerfile, cli/ is published to npm). Only the root package
+# stays lockless: it declares no dependencies, only scripts.
+/package-lock.json
 
 
 #Ignore vscode AI rules
@@ -83,8 +75,6 @@ scripts/agSniffer/*
 gitbooks/*
 gitbook/README.md
 
-# Refactor backup reference (do not bundle/lint)
-open-sse.old/
 .graphifyignore
 graphify-out/*
 
@@ -95,7 +85,6 @@ graphify-out/*
 .script/
 .codegraph/
 .PR/
-.next-analyze/*
 
 # Kiro local workspace state
 .kiro/

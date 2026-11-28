@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Card, Button, Badge, Modal, Input, ModelSelectModal } from "@/shared/components";
-import Image from "next/image";
+import Image from "@/router/image.jsx";
 
 export default function AntigravityToolCard({
   tool,

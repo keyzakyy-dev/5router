@@ -1,5 +1,5 @@
 //! Emits `concerns/reasoning` results as JSON for
-//! `tests/compat/reasoning-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Each row carries its own input so the JS side runs the same values through
 //! the live module. `liftReasoningAliases` is emitted as `{changed, value}`:

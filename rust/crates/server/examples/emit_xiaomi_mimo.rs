@@ -1,5 +1,5 @@
 //! Emits Xiaomi MiMo crypto + shaping results for
-//! `tests/compat/xiaomi-mimo-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Cases are `{ op, ...args }`; results carry only the JSON-comparable parts
 //! (a private key never leaves the process — the round trip is proven inside

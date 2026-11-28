@@ -1,5 +1,5 @@
 //! Emits `webLoginConfig.js` results for
-//! `tests/compat/web-login-config-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::collections::BTreeMap;
 use std::io::Read;

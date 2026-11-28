@@ -1,5 +1,5 @@
 //! Emits `geminiToOpenAIResponse` results for
-//! `tests/compat/translator-gemini-response-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use serde_json::{json, Value};
 use translator_openai_core::gemini_response::{gemini_to_openai_response, GeminiResponseState};

@@ -1,4 +1,4 @@
-//! JSON harness for `tests/compat/tool-call-crosscheck.mjs`.
+//! JSON harness for the removed crosscheck harness.
 //!
 //!   cargo run -q -p tool-call-core --example emit
 //!   cargo run -q -p tool-call-core --example emit -- <subcommand> <args...>

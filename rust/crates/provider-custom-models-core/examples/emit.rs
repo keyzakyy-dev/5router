@@ -1,5 +1,5 @@
 //! Emits provider-custom-models-core results for
-//! `tests/compat/provider-custom-models-crosscheck.mjs`. Each row carries the
+//! the removed crosscheck harness. Each row carries the
 //! input next to the output so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p provider-custom-models-core --example emit

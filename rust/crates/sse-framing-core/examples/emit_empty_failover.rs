@@ -1,5 +1,5 @@
 //! Emits `emptyFailover.js` results for
-//! `tests/compat/empty-failover-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

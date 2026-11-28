@@ -1,3 +1,9 @@
+# v0.1.0 (2026-11-28)
+
+First 5Router release. 5Router starts its own version history here; earlier
+entries below are 9Router releases carried over with the rebrand. 5Router is
+still pre-1.0 (early development); see `VERSIONING.md` for the version rules.
+
 # v0.5.123 (2026-11-22)
 
 ## Features

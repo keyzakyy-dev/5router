@@ -1,4 +1,4 @@
-//! Emits finish-reason-core results for `tests/compat/finish-reason-crosscheck.mjs`.
+//! Emits finish-reason-core results for the removed crosscheck harness.
 //! Each row carries its input so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p finish-reason-core --example emit

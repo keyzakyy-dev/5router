@@ -1,5 +1,5 @@
 //! Emits `claude-cloak-core` results as JSON for
-//! `tests/compat/claude-cloak-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Random values are fixed here and pinned on the JS side to the same strings,
 //! so `apply_cloaking` and `generate_fake_user_id` are compared byte-for-byte

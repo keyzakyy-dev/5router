@@ -1,5 +1,5 @@
 //! Emits `usage-report-core` results for
-//! `tests/compat/usage-report-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

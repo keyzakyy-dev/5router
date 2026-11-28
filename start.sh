@@ -1,4 +1,4 @@
-docker stop 9router
-docker rm 9router
-docker build -t 9router .
-docker run -d --name 9router -p 20128:20128 --env-file .env -v 9router-data:/app/data 9router
+docker stop 5router
+docker rm 5router
+docker build -t 5router .
+docker run -d --name 5router -p 60606:60606 --env-file .env -v 5router-data:/app/data 5router

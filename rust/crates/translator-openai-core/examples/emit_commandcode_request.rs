@@ -1,5 +1,5 @@
 //! Emits `openaiToCommandCodeRequest` results for
-//! `tests/compat/translator-commandcode-request-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! The environment values (`cwd`, platform, date, uuid) are constants here and
 //! pinned to the same values on the JS side.

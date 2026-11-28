@@ -1,4 +1,4 @@
-//! Emits bulk-add-core results for `tests/compat/bulk-add-crosscheck.mjs`.
+//! Emits bulk-add-core results for the removed crosscheck harness.
 //! Each row carries its input, so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p bulk-add-core --example emit

@@ -1,5 +1,5 @@
 //! Emits `rtk-system-inject-core` results as JSON for
-//! `tests/compat/rtk-system-inject-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Each case is a `(body, format, prompt)` triple; the Rust side mutates a copy
 //! and prints the whole body, so a missed or extra mutation shows up as a diff.

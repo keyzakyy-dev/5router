@@ -1,12 +1,12 @@
 # Integración con Claude Code
 
-Integra 9Router con Claude Code CLI para enrutar tus solicitudes de la API de Anthropic a través del sistema de enrutamiento inteligente de 9Router.
+Integra 5Router con Claude Code CLI para enrutar tus solicitudes de la API de Anthropic a través del sistema de enrutamiento inteligente de 5Router.
 
 ## Requisitos previos
 
 - Claude Code CLI instalado
-- 9Router ejecutándose localmente o endpoint en la nube configurado
-- API key del dashboard de 9Router
+- 5Router ejecutándose localmente o endpoint en la nube configurado
+- API key del dashboard de 5Router
 
 ## Configuración
 
@@ -15,8 +15,8 @@ Integra 9Router con Claude Code CLI para enrutar tus solicitudes de la API de An
 Establece las siguientes variables de entorno en tu archivo de configuración del shell (`~/.bashrc`, `~/.zshrc`, o `~/.bash_profile`):
 
 ```bash
-# Base URL for 9Router
-export ANTHROPIC_BASE_URL="http://localhost:20128/v1"
+# Base URL for 5Router
+export ANTHROPIC_BASE_URL="http://localhost:60606/v1"
 
 # Optional: Set default models for aliases
 export ANTHROPIC_DEFAULT_OPUS_MODEL="cc/claude-opus-4-5-20251101"
@@ -40,7 +40,7 @@ echo $ANTHROPIC_BASE_URL
 
 ## Aliases de modelos
 
-Claude Code soporta los siguientes aliases de modelos que mapean a modelos de 9Router:
+Claude Code soporta los siguientes aliases de modelos que mapean a modelos de 5Router:
 
 | Alias | Modelo | Variable de entorno |
 |-------|-------|---------------------|
@@ -75,7 +75,7 @@ Claude Code almacena su configuración en `~/.claude/settings.json`. Puedes edit
 
 ```json
 {
-  "baseUrl": "http://localhost:20128/v1",
+  "baseUrl": "http://localhost:60606/v1",
   "defaultModel": "sonnet"
 }
 ```
@@ -86,24 +86,24 @@ Claude Code almacena su configuración en `~/.claude/settings.json`. Puedes edit
 
 Si encuentras errores de conexión:
 
-1. Verifica que 9Router esté corriendo: `curl http://localhost:20128/health`
+1. Verifica que 5Router esté corriendo: `curl http://localhost:60606/health`
 2. Verifica que las variables de entorno estén configuradas correctamente
-3. Asegúrate de que ningún firewall esté bloqueando el puerto 20128
+3. Asegúrate de que ningún firewall esté bloqueando el puerto 60606
 
 ### Modelo no encontrado
 
 Si obtienes errores de "modelo no encontrado":
 
-1. Verifica que el nombre del modelo coincida con tu configuración de 9Router
-2. Verifica que la conexión del proveedor esté activa en el dashboard de 9Router
+1. Verifica que el nombre del modelo coincida con tu configuración de 5Router
+2. Verifica que la conexión del proveedor esté activa en el dashboard de 5Router
 3. Asegúrate de que el modelo esté disponible en tus proveedores conectados
 
 ## Endpoint en la nube
 
-Para usar el endpoint en la nube de 9Router en lugar de localhost:
+Para usar el endpoint en la nube de 5Router en lugar de localhost:
 
 ```bash
-export ANTHROPIC_BASE_URL="https://9router.com"
+export ANTHROPIC_BASE_URL="<your-5router-endpoint>"
 ```
 
-Asegúrate de haber configurado tu API key en el dashboard en la nube de 9Router.
+Asegúrate de haber configurado tu API key en el dashboard en la nube de 5Router.

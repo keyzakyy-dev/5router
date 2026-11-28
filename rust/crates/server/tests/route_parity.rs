@@ -1,16 +1,16 @@
 //! Automatic route-parity guard (ADR-147).
 //!
-//! Compares every `src/app/api/**/route.js` against the routes the Rust server
-//! actually registers, by **path family and HTTP verb**. It exists because a
-//! manual inventory twice reported "176/176" while methods and whole handlers
-//! were still missing.
+//! Compares the route inventory the JS oracle served (frozen in
+//! `route-inventory.txt`, one `<url family> <verbs>` line each) against the routes
+//! the Rust server actually registers, by **path family and HTTP verb**. It exists
+//! because a manual inventory twice reported "176/176" while methods and whole
+//! handlers were still missing.
 //!
-//! # Why this is not a regex over raw text
+//! # How the two sides are read
 //!
-//! 1. **Source side**: the file path *is* the route, so the Next.js app router's
-//!    directory layout is the list — no parsing of JavaScript needed. The verbs
-//!    come from `export async function VERB` plus `export { GET, ... } from` and
-//!    `export const GET = ...` re-exports.
+//! 1. **Oracle side**: the inventory file. It was generated from the oracle's
+//!    `src/app/api/**/route.js` tree before that tree was removed; regenerate it
+//!    from git history, never by editing it to match Rust.
 //! 2. **Rust side**: the router is **executed**, not grepped. Each probe sends an
 //!    `OPTIONS`/method request and records `405 Method Not Allowed` vs anything
 //!    else. That settles "registered?" and "which verbs?" from behaviour, so a
@@ -28,7 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -36,104 +36,32 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use tower::ServiceExt;
 
-fn repo_root() -> PathBuf {
-    // `<repo>/rust/crates/server` → `<repo>`
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .expect("repo root")
-        .to_path_buf()
-}
-
-fn api_dir() -> PathBuf {
-    repo_root().join("src/app/api")
+/// The route inventory the JS oracle served, frozen at removal time.
+///
+/// `src/app/api` is gone; each line is `<url family> <comma-separated verbs>`.
+/// Regenerate it only from a checkout that still has the oracle
+/// (`git show <rev>:src/app/api/...`), never by editing this file to match Rust.
+fn inventory() -> Vec<(String, BTreeSet<String>)> {
+    let text = include_str!("route-inventory.txt");
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|line| {
+            let mut parts = line.rsplitn(2, ' ');
+            let verbs = parts.next().expect("verbs");
+            let path = parts.next().expect("path");
+            let verbs = verbs
+                .split(',')
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+                .collect();
+            (path.to_string(), verbs)
+        })
+        .collect()
 }
 
 /// Every `route.js` under `src/app/api`, as its URL family.
 fn source_routes() -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let root = api_dir();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.file_name().and_then(|n| n.to_str()) == Some("route.js") {
-                out.insert(url_of(&root, &path));
-            }
-        }
-    }
-    out
-}
-
-/// The URL a `route.js` serves: its directory with `[x]` → `{x}` and
-/// `[...x]` → `{*x}`. `/api/v1/*` keeps its own prefix because `next.config.mjs`
-/// rewrites `/v1/*` onto `/api/v1/*` and the Rust server serves it at `/v1`.
-fn url_of(root: &Path, file: &Path) -> String {
-    let rel = file.strip_prefix(root).expect("under api dir");
-    let mut segments: Vec<String> = rel
-        .parent()
-        .map(|p| {
-            p.components()
-                .map(|c| c.as_os_str().to_string_lossy().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    // Drop the trailing `route.js`.
-    if segments.last().map(String::as_str) == Some("route.js") {
-        segments.pop();
-    }
-    let mapped: Vec<String> = segments
-        .iter()
-        .map(|s| {
-            if let Some(rest) = s.strip_prefix("[...").and_then(|r| r.strip_suffix(']')) {
-                format!("{{*{rest}}}")
-            } else if let Some(rest) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-                format!("{{{rest}}}")
-            } else {
-                s.clone()
-            }
-        })
-        .collect();
-    let joined = format!("/{}", mapped.join("/"));
-    if joined.starts_with("/v1/") || joined == "/v1" || joined.starts_with("/v1beta") {
-        joined
-    } else {
-        format!("/api{joined}")
-    }
-}
-
-/// Verbs a `route.js` exports.
-fn source_verbs(file: &Path) -> BTreeSet<String> {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return BTreeSet::new();
-    };
-    let mut out = BTreeSet::new();
-    for verb in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
-        let patterns = [
-            format!("export async function {verb}"),
-            format!("export function {verb}"),
-            format!("export const {verb}"),
-            format!("export let {verb}"),
-        ];
-        if patterns.iter().any(|p| text.contains(p.as_str())) {
-            out.insert(verb.to_string());
-        }
-        // `export { GET, OPTIONS } from "./x"` and `export { GET }`
-        if (text.contains(&format!("{{ {verb}")) || text.contains(&format!(", {verb}")))
-            && text
-                .lines()
-                .any(|l| l.starts_with("export {") && l.contains(verb))
-        {
-            out.insert(verb.to_string());
-        }
-    }
-    out
+    inventory().into_iter().map(|(p, _)| p).collect()
 }
 
 /// `{...}` → `{}`, so `/api/keys/{id}` and `/api/keys/{connectionId}` are one
@@ -240,6 +168,8 @@ fn known_unimplemented(path: &str, method: &str) -> bool {
 
 #[tokio::test]
 async fn every_source_route_is_registered_with_its_verbs() {
+    let inventory = inventory();
+    let source_verbs: BTreeMap<String, BTreeSet<String>> = inventory.into_iter().collect();
     let source = source_routes();
     eprintln!("PARITY source routes discovered: {}", source.len());
     assert!(
@@ -255,17 +185,8 @@ async fn every_source_route_is_registered_with_its_verbs() {
     let mut missing_verbs: Vec<String> = Vec::new();
 
     for path in &source {
-        let file = api_dir().join(
-            path.trim_start_matches("/api")
-                .trim_start_matches("/v1")
-                .trim_start_matches('/'),
-        );
-        let _ = file; // resolved below through a direct scan instead
-
-        // Find the verb set by locating the matching file.
-        let verbs = match find_source_file(path) {
-            Some(f) => source_verbs(&f),
-            None => BTreeSet::new(),
+        let Some(verbs) = source_verbs.get(path) else {
+            continue;
         };
         if verbs.is_empty() {
             continue;
@@ -274,11 +195,11 @@ async fn every_source_route_is_registered_with_its_verbs() {
         let target = concrete(path);
         let mut registered_any = false;
         let mut missing_here: Vec<String> = Vec::new();
-        for verb in &verbs {
+        for verb in verbs {
             let status = probe(&router, verb, &target, &key).await;
             // A registered route never answers 405 for a verb the source has.
             if status == StatusCode::METHOD_NOT_ALLOWED {
-                missing_here.push(verb.clone());
+                missing_here.push(verb.to_string());
             } else {
                 registered_any = true;
             }
@@ -309,26 +230,6 @@ async fn every_source_route_is_registered_with_its_verbs() {
         missing_verbs.is_empty(),
         "source verbs with no Rust handler: {missing_verbs:#?}"
     );
-}
-
-/// Locate the `route.js` whose URL is `path`.
-fn find_source_file(path: &str) -> Option<PathBuf> {
-    let root = api_dir();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.file_name().and_then(|n| n.to_str()) == Some("route.js") {
-                return (url_of(&root, &p) == path).then_some(p);
-            }
-        }
-    }
-    None
 }
 
 /// The verb sets that the probe finds, asserted for a handful of routes that

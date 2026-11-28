@@ -1,4 +1,0 @@
-subjectAltName=DNS:api.anthropic.com,DNS:api.openai.com,DNS:provider-stub.invalid
-basicConstraints=CA:FALSE
-keyUsage=critical,digitalSignature,keyEncipherment
-extendedKeyUsage=serverAuth

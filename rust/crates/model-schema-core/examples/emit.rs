@@ -1,4 +1,4 @@
-//! Emits model-schema-core results for `tests/compat/model-schema-crosscheck.mjs`.
+//! Emits model-schema-core results for the removed crosscheck harness.
 //! Each row carries its input so the crosscheck replays the same call in JS.
 //!
 //!   cargo run -q -p model-schema-core --example emit

@@ -1,5 +1,5 @@
 //! Emits `openaiToAntigravityResponse` results for
-//! `tests/compat/translator-openai-to-antigravity-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Two scripted streams: one plain text turn with a usage tail, and one tool
 //! turn whose arguments arrive in fragments and whose name is cloak-prefixed.

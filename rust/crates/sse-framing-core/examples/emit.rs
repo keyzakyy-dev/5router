@@ -1,5 +1,5 @@
 //! Emits `sse-framing-core` results as JSON for
-//! `tests/compat/sse-framing-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Inputs are fixed literals mirrored by the JS side; this is a behaviour
 //! comparison, not a table copy.

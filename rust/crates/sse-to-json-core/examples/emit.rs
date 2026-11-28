@@ -1,5 +1,5 @@
 //! Emits the forced-SSE-to-JSON results for
-//! `tests/compat/sse-to-json-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Every case runs with a fixed clock so ids and `created_at` are comparable.
 

@@ -1,4 +1,4 @@
-//! Emits pricing-core results as JSON for `tests/compat/pricing-crosscheck.mjs`.
+//! Emits pricing-core results as JSON for the removed crosscheck harness.
 //! Every table row, the resolve chain over a fixed provider×model grid, the glob
 //! matcher, cost math, and `formatCost`.
 

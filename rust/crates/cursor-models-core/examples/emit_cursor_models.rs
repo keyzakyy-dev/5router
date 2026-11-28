@@ -1,5 +1,5 @@
 //! Emits the Cursor/CommandCode pure parser results for
-//! `tests/compat/cursor-models-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

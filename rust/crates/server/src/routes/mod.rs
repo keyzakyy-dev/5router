@@ -1,7 +1,7 @@
 //! Route handlers ported from `src/app/api/**/route.js` (ADR-116).
 //!
 //! Each submodule mirrors one JS route file. Responses are compared against the
-//! Node build by `rust/app-cases/http/*` and the route contracts in the prompt:
+//! Node build and the route contracts in the prompt:
 //! status codes, bodies, header names — not just "200 with JSON".
 //!
 //! # Rewrites

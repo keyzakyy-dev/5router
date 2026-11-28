@@ -1,3 +1,0 @@
-{"name":"01-health","method":"GET","path":"/api/health"}
-{"name":"02-models","method":"GET","path":"/v1/models","headers":{"Authorization":"Bearer sk-1e90ac866a1a1b3a-q18urz-6203949c"}}
-{"name":"03-chat","method":"POST","path":"/v1/chat/completions","headers":{"Authorization":"Bearer sk-1e90ac866a1a1b3a-q18urz-6203949c","Content-Type":"application/json"},"body":"{\"model\":\"spike/spike-model\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"stream\":false}"}

@@ -1,4 +1,4 @@
-//! Emits pi-models-core results for `tests/compat/pi-models-crosscheck.mjs`.
+//! Emits pi-models-core results for the removed crosscheck harness.
 //!
 //! Each table entry carries its **input** next to the Rust output, so the
 //! crosscheck feeds the very same input to the live JS module and compares the

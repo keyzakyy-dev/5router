@@ -1,5 +1,5 @@
 //! Generated from `src/shared/constants/cliTools.js` by
-//! `tests/compat/gen-cli-tool-ids.mjs`. Do not edit by hand — run that script
+//! the removed oracle crosscheck. Do not edit by hand — run that script
 //! after adding a tool; `--check` fails when this file is stale.
 
 /// The keys of `CLI_TOOLS`, in source order. A `/dashboard/cli-tools/<id>`

@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import Image from "next/image";
+import Link from "@/router/link.jsx";
+import Image from "@/router/image.jsx";
 import { Card } from "@/shared/components";
 
 // Derive simple connected/configured/not-installed status from API payload

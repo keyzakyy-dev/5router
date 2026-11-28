@@ -5,6 +5,37 @@ Basis: `rust-anything analyze` (schema `rust-anything/analyze@1`), baca kode `sr
 
 ---
 
+> **Status implementasi (2026-11-27).** Bagian 0–10 di bawah adalah **rencana**
+> yang dikunci sebelum kode ditulis; angka di dalamnya (303 unit, "0 kode Rust",
+> estimasi 5–7 wave) adalah keadaan saat itu, bukan status sekarang. Status
+> nyata hari ini ada di `rust/MAP.md` §5 dan `rust/DECISIONS.md`:
+>
+> * **176/176 route backend JS punya padanan Rust** (dihitung dari
+>   `src/app/api/**/route.js` terhadap `.route()` di `rust/crates/server/src`);
+>   tidak ada route yang hilang.
+> * `/v1/*` + `/v1beta/*` dilayani penuh, termasuk kontrol akses per-API-key
+>   (ADR-137…141).
+> * Scheduler latar (refresh token OAuth, watchdog tunnel) dan CLI `9router show`
+>   hidup di binary yang sama (ADR-144/145).
+> * Gap audit penutupan ditutup (ADR-146): refresh token di semua jalur
+>   inferensi, retry sekali pada 401/403, buffer log konsol dengan stream nyata,
+>   method yang hilang, kontrak `POST /providers/{id}/test`, `mask_key`.
+> * Parity route dijaga test otomatis yang **menjalankan router**
+>   (`crates/server/tests/route_parity.rs`, ADR-147), bukan menghitung path.
+> * `cargo test --workspace` 1853 lulus / 0 gagal; `cargo fmt --check` dan
+>   `cargo clippy --workspace --all-targets -D warnings` bersih.
+> * **Sisa yang disengaja** (bukan stub tersembunyi, lihat `rust/MAP.md` §5):
+>   MITM proxy manager (501 eksplisit `mitm_manager_unavailable`), proxy
+>   halaman login Xiaomi, embed aset frontend (SPA), dan launcher/tray Node
+>   (`cli/cli.js`). Executor web
+>   (`muse`/`chatgpt`/`gemini`/`grok`/`uc`/`veoaifree`), jalur video
+>   `executorDriven`, `/api/providers/web-login`, dan `pruneProfileCaches`
+>   **sudah diport** (ADR-153, ADR-154, ADR-155).
+> * **Batas RAM browser**: `NINEROUTER_BROWSER=off` mematikan semua lane browser
+>   (503). Teardown memakai group-kill dan Chromium dijalankan dengan flag hemat
+>   (ADR-155). Bagian ini **belum diuji runtime** — hanya diport dari semantik
+>   sumber, karena menjalankan Chromium dilarang pada pekerjaan ini.
+
 ## 0. Ringkasan
 
 Hasil akhir yang dituju: **satu binary Rust** yang melayani API **dan** UI.
@@ -560,6 +591,10 @@ Unit: 27 route `src/app/api/cli-tools/*`, parser config (`toml`, `serde_json`, `
 5. Baseline: `verify-providers`, `verify-aliases`, `verify-oauth-urls`, `verify-no-regression` (tests/__baseline__).
 6. Jumlah route dijawab Rust / 176.
 7. (Track B) `capture.mjs --compare`: `differing` / 180 harus 0, per fase B1…B4.
+   **Status 2026-11-28:** belum. Verifikasi fungsional 28 route + state berdata
+   sintetis ada di `rust/DECISIONS.md` ADR-162; ia tidak menghasilkan
+   screenshot/diff, jadi metrik ini **tetap belum terpenuhi**. Trailing-slash
+   `308` sudah diport (ADR-166) tetapi ia bukan bagian dari metrik ini.
 8. Uji silang identitas: API key dibuat Rust valid di Node & sebaliknya; `$DATA_DIR/jwt-secret` dibaca sama; hash bcrypt lama lulus di crate `bcrypt`; default `MACHINE_ID_SALT`/`API_KEY_SECRET` sama.
 9. Uji keamanan transisi: front door bind `127.0.0.1`; request dengan `X-Forwarded-For` palsu **atau** dari non-loopback ke route `LOCAL_ONLY` (`/api/auth/reset-password`) tetap **403**.
 
@@ -725,3 +760,37 @@ Halaman dinyatakan selesai hanya bila keenam kriteria lulus.
 1. Tulis `rust/DECISIONS.md` (ADR: D-A…D-G + ADR endpoint aditif frontend) + `rust/MAP.md` dari dokumen ini.
 2. Fase 1 (Track A) dan Fase B0 (Track B: scaffold Vite, salin komponen/CSS apa adanya, pasang harness `--compare`) dimulai paralel.
 3. Checkpoint per fase; laporan wajib memuat metrik §8.1 + status `--compare`.
+
+---
+
+## 13. Rebrand 5Router (2026-11-28)
+
+Identitas produk migrasi kini **5Router** (`FIVEROUTER`). Ini menyimpang dari target
+parity di §1 secara sengaja, dan hanya pada identitas — kontrak perilaku tetap.
+
+| Item | Original 9Router | 5Router |
+|---|---|---|
+| Port default | `20128` | `60606` |
+| Bind default tanpa `HOSTNAME` | `0.0.0.0` | `127.0.0.1` |
+| Data directory | `~/.9router` | `~/.5router` |
+| Env SPA dist | `SPA_DIR` | `FIVEROUTER_WEB_DIST` (fallback `SPA_DIR`) |
+| Launcher/tray | Next standalone | binary Rust `rust/target/*/server` |
+
+**Konsekuensi terhadap §1/§4:**
+
+- Paritas `getDataDir()` dipertahankan untuk nama upstream (`db_core::data_dir`
+  tetap menghasilkan `.9router` bila `app_name` tidak diberikan), sedangkan
+  `RuntimeConfig` server memberi `app_name = "5router"`. Crosscheck
+  (`tests/compat/db-crosscheck.mjs`) tetap memakai oracle upstream.
+- Port 20128 bukan lagi default binary Rust. Baris §1/§4/§9 yang menyebut
+  "port identik" berlaku untuk *kontrak HTTP*, bukan nilai default.
+- `~/.9router` **tidak** dibaca, ditulis, atau dihapus oleh 5Router.
+  `~/.9router-rebrand` hanya dibaca sekali oleh launcher untuk disalin
+  (SQLite `VACUUM INTO`), sumbernya tidak dihapus.
+- Saklar env rebrand: `FIVEROUTER_*`, dengan `NINEROUTER_*` sebagai fallback baca
+  untuk beberapa saklar (browser, peer token).
+- Identifier wire yang dipertahankan: header `x-9router-token-saver`,
+  `x-9router-connection-id`, `x-9r-*`, key `sk_9router`, field `has9Router`,
+  provider key `9router` di config tool pihak ketiga, `~/.pi`, state
+  `globalThis.__9R_*`. Semua ini kontrak yang dibaca tool lain atau oracle
+  sumber; menggantinya memutus kompatibilitas.

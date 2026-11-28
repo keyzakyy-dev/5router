@@ -1,5 +1,5 @@
 //! Emits `providerModels.js` / `services/provider.js` lookups for
-//! `tests/compat/provider-models-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Every provider id and model id is re-derived by the crosscheck from the live
 //! JS registry, so this table only names the ids — never the expected answers.

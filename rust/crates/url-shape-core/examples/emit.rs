@@ -1,5 +1,5 @@
 //! Emits `url-shape-core` results for
-//! `tests/compat/next-trailing-slash-crosscheck.mjs`, which replays each input
+//! the removed crosscheck harness, which replays each input
 //! through Next's own `parseRelativeUrl` / `normalizeRepeatedSlashes`.
 //!
 //!   cargo run -q -p url-shape-core --example emit

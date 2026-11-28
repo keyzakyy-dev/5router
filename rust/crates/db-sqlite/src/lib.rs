@@ -3,8 +3,8 @@
 //! `driver.js` picks one of four JS drivers per runtime; in Rust there is only
 //! `rusqlite`, so the *chain* collapses and this crate is the single adapter.
 //! The JS-side adapter surface is reproduced exactly, because the repositories
-//! (`repos/*`) are written against it and the `sqlite3 .dump` comparison for
-//! `app replay` depends on the same SQL text and PRAGMA set:
+//! (`repos/*`) are written against it and a `sqlite3 .dump` of the same
+//! operations must match. It depends on the same SQL text and PRAGMA set:
 //!
 //! ```text
 //! run(sql, params) -> changes

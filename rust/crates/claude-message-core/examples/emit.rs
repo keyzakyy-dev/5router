@@ -1,5 +1,5 @@
 //! Emits `claude-message-core` results as JSON for
-//! `tests/compat/claude-message-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use claude_message_core::openai_completion_to_claude_message;
 use serde_json::{json, Value};

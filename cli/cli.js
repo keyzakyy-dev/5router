@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const { spawn, exec, execSync } = require("child_process");
+const { spawn, exec, execSync, execFileSync } = require("child_process");
 const path = require("path");
 const fs = require("fs");
 const https = require("https");
@@ -73,11 +73,116 @@ const {
   waitForPortFree,
   waitForPidsExit,
 } = require("./src/cli/utils/launcherProcess");
-const { ensureSqliteRuntime, buildEnvWithRuntime } = require("./hooks/sqliteRuntime");
 const { ensureTrayRuntime } = require("./hooks/trayRuntime");
 const args = process.argv.slice(2);
 
-// Subcommands (`9router xai video …`) run against an already-running gateway
+// --- 5Router ---------------------------------------------------------------
+// This checkout is 5Router. It runs beside the stock 9Router (port 20128,
+// ~/.9router) and must never read, write or stop anything that belongs to it.
+// Its own data dir holds the SQLite DB, launcher.pid and tray runtime deps.
+// `FIVEROUTER_DATA_DIR` overrides it. The generic `DATA_DIR` is deliberately
+// NOT inherited: a shell variable exported for the stock app would otherwise
+// silently merge the two databases.
+const DEFAULT_REBRAND_DIR = process.platform === "win32" ? "5router" : ".5router";
+
+// Get app data dir (5Router's own, isolated from the stock app's ~/.9router)
+function getAppDataDir() {
+  if (process.env.FIVEROUTER_DATA_DIR) return process.env.FIVEROUTER_DATA_DIR;
+  return process.platform === "win32"
+    ? path.join(process.env.APPDATA || "", DEFAULT_REBRAND_DIR)
+    : path.join(os.homedir(), DEFAULT_REBRAND_DIR);
+}
+const DATA_DIR = getAppDataDir();
+// Read by the runtime self-heal hooks and passed to the server child.
+process.env.DATA_DIR = DATA_DIR;
+
+// One-time carry-over from the previous rebrand directory (`~/.9router-rebrand`).
+// Additive and non-destructive: files are copied only into a `~/.5router` that
+// holds no database yet, the source is left exactly as it was, and the DB is
+// copied through SQLite's own backup API so a live WAL is consistent.
+// `FIVEROUTER_SKIP_MIGRATE=1` opts out.
+function migrateLegacyRebrandDir() {
+  if (process.env.FIVEROUTER_SKIP_MIGRATE === "1") return;
+  if (process.env.FIVEROUTER_DATA_DIR) return; // a caller-chosen dir is not ours to seed
+  const legacy = process.platform === "win32"
+    ? path.join(process.env.APPDATA || "", "9router-rebrand")
+    : path.join(os.homedir(), ".9router-rebrand");
+  const legacyDb = path.join(legacy, "db", "data.sqlite");
+  const newDb = path.join(DATA_DIR, "db", "data.sqlite");
+  if (!fs.existsSync(legacyDb) || fs.existsSync(newDb)) return;
+  try {
+    fs.mkdirSync(path.dirname(newDb), { recursive: true });
+    // Small identity files first; `jwt-secret` keeps sessions working.
+    for (const name of ["jwt-secret", "machine-id"]) {
+      const src = path.join(legacy, name);
+      if (fs.existsSync(src) && !fs.existsSync(path.join(DATA_DIR, name))) {
+        fs.copyFileSync(src, path.join(DATA_DIR, name));
+      }
+    }
+    // Online backup: `VACUUM INTO` writes one consistent file and never
+    // touches the source. Run in a child so a Node without `node:sqlite`
+    // (older than 22.5) degrades to the warning below instead of crashing.
+    execFileSync(process.execPath, [
+      "-e",
+      `const { DatabaseSync } = require("node:sqlite");\n` +
+        `const src = new DatabaseSync(${JSON.stringify(legacyDb)}, { readOnly: true });\n` +
+        `src.prepare("VACUUM INTO ?").run(${JSON.stringify(newDb)});\n` +
+        `src.close();`,
+    ], { stdio: "ignore", timeout: 30000 });
+    console.log(`📦 Carried 5Router data over from ${legacy} (source left untouched)`);
+  } catch (err) {
+    // A failed carry-over must not block startup: the new dir simply starts empty.
+    console.error(`⚠️  Could not copy ${legacy} → ${DATA_DIR}: ${err?.message || err}`);
+  }
+}
+migrateLegacyRebrandDir();
+// autostart.js keys its desktop/plist entry off this, so the rebrand can never
+// overwrite the stock app's ~/.config/autostart/9router.desktop.
+process.env.FIVEROUTER_APP_NAME = "5router";
+
+// The launcher starts the Rust front door — never the old Next server.
+//   1. FIVEROUTER_BACKEND_BIN — explicit path
+//   2. <pkg>/app/bin/server   — packaged
+//   3. <repo>/rust/target/{release,debug}/server — source checkout
+const PACKAGED_APP_DIR = path.join(__dirname, "app");
+const PACKAGED_BACKEND = path.join(PACKAGED_APP_DIR, "bin", process.platform === "win32" ? "server.exe" : "server");
+const backendBin = [
+  process.env.FIVEROUTER_BACKEND_BIN,
+  PACKAGED_BACKEND,
+  path.join(__dirname, "..", "rust", "target", "release", "server"),
+  path.join(__dirname, "..", "rust", "target", "debug", "server"),
+].filter(Boolean).find((p) => {
+  try { return fs.statSync(p).isFile(); } catch { return false; }
+});
+if (!backendBin) {
+  console.error("Error: Rust backend binary not found.");
+  console.error("Build it (cargo build -p server) or set FIVEROUTER_BACKEND_BIN.");
+  process.exit(1);
+}
+// Packaged → <pkg>/app; source checkout → repo root (so `web/dist` resolves).
+const backendCwd = backendBin === PACKAGED_BACKEND ? PACKAGED_APP_DIR : path.join(__dirname, "..");
+
+// Built SPA to serve, if this checkout has one. `SPA_DIR` wins; without any
+// directory the server stays API-only, which is the documented behaviour.
+// The Vite build currently lives in the Track-B worktree, so `FIVEROUTER_WEB_DIST`
+// points at it until `web/dist` is committed here.
+const spaDir = (() => {
+  // `FIVEROUTER_WEB_DIST` is the documented switch; the generic `SPA_DIR`
+  // stays as a fallback for existing scripts.
+  if (process.env.FIVEROUTER_WEB_DIST) return process.env.FIVEROUTER_WEB_DIST;
+  if (process.env.SPA_DIR) return process.env.SPA_DIR;
+  const candidates = [
+    process.env.FIVEROUTER_WEB_DIST,
+    path.join(PACKAGED_APP_DIR, "web"),
+    path.join(__dirname, "..", "web", "dist"),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    try { if (fs.statSync(path.join(dir, "index.html")).isFile()) return dir; } catch { /* next */ }
+  }
+  return null;
+})();
+
+// Subcommands (`5router xai video …`) run against an already-running gateway
 // and bypass the launcher flow (no runtime self-heal, no server spawn).
 if (args[0] === "xai" && args[1] === "video") {
   const { run } = require("./src/cli/commands/xaiVideo");
@@ -90,9 +195,9 @@ if (args[0] === "xai" && args[1] === "video") {
   return;
 }
 
-// `9router connect <url>` configures local CLI tools against a remote server, and
-// `9router show` prints what they're currently set to — no local server, no
-// runtime deps. Usable via `npx 9router …`.
+// `5router connect <url>` configures local CLI tools against a remote server, and
+// `5router show` prints what they're currently set to — no local server, no
+// runtime deps. Usable via `npx 5router …`.
 if (args[0] === "connect" || args[0] === "show") {
   const { run } = require(args[0] === "show" ? "./src/cli/commands/show" : "./src/cli/commands/connect");
   run(args.slice(1))
@@ -104,11 +209,6 @@ if (args[0] === "connect" || args[0] === "show") {
   return;
 }
 
-// Self-heal SQLite runtime deps (sql.js + better-sqlite3) into ~/.9router/runtime
-// so the server can resolve them via NODE_PATH. Best-effort — sql.js is required,
-// better-sqlite3 is optional. Logs to stderr only on failure.
-try { ensureSqliteRuntime({ silent: true }); } catch {}
-
 // Self-heal tray runtime (systray for macOS/Linux only). Windows skipped.
 try { ensureTrayRuntime({ silent: true }); } catch {}
 
@@ -116,8 +216,10 @@ try { ensureTrayRuntime({ silent: true }); } catch {}
 const APP_NAME = pkg.name; // Use from package.json
 const INSTALL_CMD_LATEST = `npm i -g ${APP_NAME}@latest --prefer-online`;
 
-const DEFAULT_PORT = 20128;
-const DEFAULT_HOST = "0.0.0.0";
+const DEFAULT_PORT = 60606;
+// Loopback by default: the Rust server binds 127.0.0.1 unless HOSTNAME says
+// otherwise (see rust/crates/server/src/config.rs). `--host` still overrides.
+const DEFAULT_HOST = "127.0.0.1";
 
 // First non-internal IPv4 — the address remote peers actually reach when bound to 0.0.0.0.
 function getLanIp() {
@@ -138,11 +240,6 @@ const MAX_PORT_ATTEMPTS = 10;
 // return as soon as the condition holds, so the common case costs nothing.
 const PROCESS_EXIT_WAIT_MS = 1000;
 const PORT_RELEASE_WAIT_MS = 3000;
-// Identifiers for killAllAppProcesses - only kill 9router specifically
-const PROCESS_IDENTIFIERS = [
-  '9router'  // Only package name - avoid killing other apps
-];
-
 // Parse arguments
 let port = DEFAULT_PORT;
 let host = DEFAULT_HOST;
@@ -182,10 +279,10 @@ Options:
   -v, --version       Show version
 
 Commands:
-  connect <server-url> Configure Claude Code for a remote 9router server
-                      (npx 9router connect http://host:20128 — no install needed)
-  show [tool…]        Show each CLI tool's current 9router config and models
-                      (e.g. 9router show claude)
+  connect <server-url> Configure Claude Code for a remote 5router server
+                      (npx 5router connect http://host:60606 — no install needed)
+  show [tool…]        Show each CLI tool's current 5router config and models
+                      (e.g. 5router show claude)
   xai video --prompt "..." --output video.mp4
                       Generate a Grok Imagine video via the running gateway
                       (see: ${APP_NAME} xai video --help)
@@ -215,13 +312,6 @@ function compareVersions(a, b) {
     if (partsA[i] < partsB[i]) return -1;
   }
   return 0;
-}
-
-// Get app data dir (matches app/src/lib/dataDir.js convention)
-function getAppDataDir() {
-  return process.platform === "win32"
-    ? path.join(process.env.APPDATA || "", "9router")
-    : path.join(os.homedir(), ".9router");
 }
 
 // Kill PID from file (best-effort, removes file after)
@@ -280,89 +370,30 @@ function killCloudflaredByAppPort(appPort) {
   });
 }
 
-// Kill all 9router processes (full machine-wide scan — slow on Windows, so the
-// launcher only uses it as a fallback; see stopPreviousInstance).
+// Kill this rebrand's own launcher processes. Deliberately narrow: the stock
+// 9Router runs the same `cli.js` name, so the scan matches our own script path
+// (or our data dir) and nothing else — pattern-matching "9router" here would
+// terminate the user's running stock install.
 function killAllAppProcesses() {
   return new Promise((resolve) => {
     try {
-      const platform = process.platform;
-      let pids = [];
-
-      if (platform === "win32") {
-        // Windows: use WMI to get full CommandLine (tasklist /V doesn't include it)
-        try {
-          const psCmd = `powershell -NonInteractive -WindowStyle Hidden -Command "Get-WmiObject Win32_Process -Filter 'Name=\\"node.exe\\"' | Select-Object ProcessId,CommandLine | ConvertTo-Csv -NoTypeInformation"`;
-          const output = execSync(psCmd, {
-            encoding: "utf8",
-            windowsHide: true,
-            timeout: 5000
-          });
-          const lines = output.split("\n").slice(1).filter(l => l.trim());
-          lines.forEach(line => {
-            // Whitelist: real node process running 9router/cli.js, or next-server.
-            // Avoids killing editors/grep/strace/cursor that just have "9router" in cmdline.
-            const cmd = line.toLowerCase();
-            const isAppProcess =
-              (cmd.includes("node") && cmd.includes("9router") && (cmd.includes("cli.js") || cmd.includes("\\9router") || cmd.includes("/9router")))
-              || cmd.includes("next-server");
-            if (isAppProcess) {
-              const match = line.match(/^"(\d+)"/);
-              if (match && match[1] && match[1] !== process.pid.toString()) {
-                pids.push(match[1]);
-              }
-            }
-          });
-        } catch (e) {
-          // No processes found or error - continue
-        }
-      } else {
-        // macOS/Linux: use ps to find all matching processes
-        try {
-          const output = execSync('ps aux 2>/dev/null', {
-            encoding: 'utf8',
-            timeout: 5000
-          });
-          const lines = output.split('\n');
-
-          lines.forEach(line => {
-            // Whitelist: real node process running 9router/cli.js, or next-server.
-            // Avoids killing grep/strace/editors/cursor that incidentally match "9router".
-            const cmd = line.toLowerCase();
-            const isAppProcess =
-              (cmd.includes("node") && cmd.includes("9router") && (cmd.includes("cli.js") || cmd.includes("/9router")))
-              || cmd.includes("next-server");
-            if (isAppProcess) {
-              const parts = line.trim().split(/\s+/);
-              const pid = parts[1];
-              if (pid && !isNaN(pid) && pid !== process.pid.toString()) {
-                pids.push(pid);
-              }
-            }
-          });
-        } catch (e) {
-          // No processes found or error - continue
-        }
-      }
-
-      // Kill all found processes
-      if (pids.length > 0) {
-        pids.forEach(pid => {
-          try {
-            if (platform === "win32") {
-              execSync(`taskkill /F /PID ${pid} 2>nul`, { stdio: 'ignore', shell: true, windowsHide: true, timeout: 3000 });
-            } else {
-              execSync(`kill -9 ${pid} 2>/dev/null`, { stdio: 'ignore', timeout: 3000 });
-            }
-          } catch (err) {
-            // Process already dead or can't kill - continue
-          }
-        });
-
-        // Wait for processes to terminate — returns as soon as they are gone.
-        waitForPidsExit(pids.map(Number), { timeoutMs: PROCESS_EXIT_WAIT_MS }).then(() => resolve());
-      } else {
+      if (process.platform === "win32") {
+        // Addressed by port, not by name. 60606 is this app's alone.
         resolve();
+        return;
       }
+      let out = "";
+      try { out = execSync("ps -eo pid=,args= 2>/dev/null", { encoding: "utf8", timeout: 5000 }); } catch { resolve(); return; }
+      const selfCli = path.resolve(__filename);
+      const pids = [];
+      for (const line of out.split("\n")) {
+        if (!line.includes(selfCli) && !line.includes(backendBin)) continue;
+        const pid = Number(line.trim().split(/\s+/)[0]);
+        if (pid && pid !== process.pid) pids.push(pid);
+      }
+      for (const pid of pids) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+      // Wait for processes to terminate — returns as soon as they are gone.
+      waitForPidsExit(pids, { timeoutMs: PROCESS_EXIT_WAIT_MS }).then(() => resolve());
     } catch (err) {
       // Silent fail - continue anyway
       resolve();
@@ -549,25 +580,29 @@ function openBrowser(url) {
   });
 }
 
-// Find standalone server (bundled in bin/app for published package).
-// Prefer custom-server.js (injects real socket IP) when present.
-const standaloneDir = path.join(__dirname, "app");
-const customServerPath = path.join(standaloneDir, "custom-server.js");
-const serverPath = fs.existsSync(customServerPath)
-  ? customServerPath
-  : path.join(standaloneDir, "server.js");
+const launcherPidFile = getPidFilePath(DATA_DIR);
 
-if (!fs.existsSync(serverPath)) {
-  console.error("Error: Standalone build not found.");
-  console.error("Please run 'npm run build:cli' first.");
-  process.exit(1);
+// Rebrand processes, identified by the absolute path of our own Rust binary or
+// of this script. Both are unique to this checkout, so the stock 9Router — which
+// runs the globally installed `9router/cli.js` and `next-server` — can never
+// match. Pattern-matching the package name "9router" here would.
+function findRebrandProcesses() {
+  if (process.platform === "win32") return [];
+  let out = "";
+  try { out = execSync("ps -eo pid=,args= 2>/dev/null", { encoding: "utf8", timeout: 5000 }); } catch { return []; }
+  const markers = [backendBin, path.resolve(__filename)];
+  const pids = [];
+  for (const line of out.split("\n")) {
+    if (!markers.some((m) => line.includes(m))) continue;
+    const pid = Number(line.trim().split(/\s+/)[0]);
+    if (pid && pid !== process.pid) pids.push(pid);
+  }
+  return pids;
 }
 
-const launcherPidFile = getPidFilePath(getAppDataDir());
-
-// Stop the previous launcher by its PID record (fast path). The machine-wide
-// process scan (~0.5s per PowerShell call on Windows) runs only when the port is
-// still occupied afterwards, e.g. by a launcher from a version without a record.
+// Stop the previous rebrand instance by its PID record (fast path). Falling
+// back to a process scan is scoped to our own binary + data dir — the generic
+// "kill everything that looks like 9router" scan would take the stock app down.
 async function stopPreviousInstance(appPort) {
   // MITM + tunnel run on separate ports/processes — killing them doesn't free the
   // app port, so keep them off the critical path.
@@ -583,7 +618,10 @@ async function stopPreviousInstance(appPort) {
   if (killed.length > 0) await waitForPidsExit(killed, { timeoutMs: PROCESS_EXIT_WAIT_MS });
 
   if (!(await isPortInUse(appPort))) return;
-  await killAllAppProcesses();
+  const own = findRebrandProcesses();
+  for (const pid of own) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  if (own.length > 0) await waitForPidsExit(own, { timeoutMs: PROCESS_EXIT_WAIT_MS });
+  // Scoped by port, not by process name: 60606 is ours alone.
   await killProcessOnPort(appPort);
 }
 
@@ -648,10 +686,10 @@ function startServer(updatePromise) {
   const latestVersionPromise = Promise.resolve(updatePromise);
   const displayHost = getDisplayHost();
   const url = `http://${displayHost}:${port}/dashboard`;
-  // Surface real network exposure when bound to all interfaces (default 0.0.0.0).
-  if (host === DEFAULT_HOST) {
+  // Surface real network exposure when bound away from loopback.
+  if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
     const lanIp = getLanIp();
-    if (lanIp) console.log(`\x1b[33m⚠ Network-exposed: reachable at http://${lanIp}:${port} (bound 0.0.0.0). Use --host 127.0.0.1 for local-only.\x1b[0m`);
+    if (lanIp) console.log(`\x1b[33m⚠ Network-exposed: reachable at http://${lanIp}:${port} (bound ${host}). Use --host 127.0.0.1 for local-only.\x1b[0m`);
   }
 
   let restartCount = 0;
@@ -663,15 +701,17 @@ function startServer(updatePromise) {
   function spawnServer() {
     serverStartTime = Date.now();
     crashLog = [];
-    const child = spawn(RUNTIME, ["--max-old-space-size=6144", serverPath], {
-      cwd: standaloneDir,
+    const child = spawn(backendBin, [], {
+      cwd: backendCwd,
       stdio: showLog ? "inherit" : ["ignore", "ignore", "pipe"],
       detached: true,
       windowsHide: true,
       env: {
-        ...buildEnvWithRuntime(process.env),
+        ...process.env,
         PORT: port.toString(),
-        HOSTNAME: host
+        HOSTNAME: host,
+        DATA_DIR,
+        ...(spaDir ? { SPA_DIR: spaDir } : {})
       }
     });
     if (!showLog && child.stderr) {
@@ -683,7 +723,7 @@ function startServer(updatePromise) {
     }
     // Lets the next launch stop exactly this instance without a process scan.
     try {
-      writePidRecord(launcherPidFile, { cliPid: process.pid, serverPid: child.pid || null, port, exe: path.basename(RUNTIME) });
+      writePidRecord(launcherPidFile, { cliPid: process.pid, serverPid: child.pid || null, port, exe: path.basename(backendBin) });
     } catch { /* non-fatal: next launch falls back to the port check */ }
     return child;
   }
@@ -911,18 +951,13 @@ function startServer(updatePromise) {
     if (aliveMs >= RESTART_RESET_MS) restartCount = 0;
 
     if (restartCount >= MAX_RESTARTS) {
-      console.error(`\n⚠️  Server crashed ${MAX_RESTARTS} times. Disabling MIT and restarting...`);
-      try {
-        const dbPath = path.join(os.homedir(), process.platform === "win32" ? path.join("AppData", "Roaming", "9router", "db.json") : path.join(".9router", "db.json"));
-        if (fs.existsSync(dbPath)) {
-          const db = JSON.parse(fs.readFileSync(dbPath, "utf-8"));
-          if (db.settings) db.settings.mitmEnabled = false;
-          fs.writeFileSync(dbPath, JSON.stringify(db, null, 2));
-        }
-      } catch { /* best effort */ }
-      restartCount = 0;
-      server = spawnServer();
-      attachServerEvents();
+      // The old launcher disabled MITM by rewriting a legacy db.json here. The
+      // Rust server keeps its state in SQLite under DATA_DIR; editing user
+      // settings behind their back is not this launcher's job.
+      console.error(`\n⚠️  Server crashed ${MAX_RESTARTS} times. Not restarting again.`);
+      isShuttingDown = true;
+      cleanup();
+      setTimeout(() => process.exit(1), 100);
       return;
     }
 

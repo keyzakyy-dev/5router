@@ -1,57 +1,47 @@
 # syntax=docker/dockerfile:1.7
+# 5Router runtime: Rust backend + prebuilt React SPA.
+ARG RUST_IMAGE=rust:1.100-alpine
 ARG NODE_IMAGE=node:22.23.4-alpine
 ARG ALPINE_MIRROR=dl-cdn.alpinelinux.org
 ARG NPM_REGISTRY=https://registry.npmjs.org/
-ARG APP_VERSION=unknown
+# Mirrors `package.json` for local builds; CI overrides it with the release tag.
+ARG APP_VERSION=0.1.0
 
-FROM ${NODE_IMAGE} AS base
+FROM ${NODE_IMAGE} AS web
 ARG ALPINE_MIRROR
-WORKDIR /app
+ARG NPM_REGISTRY
+WORKDIR /app/web
 
-# Use the official Alpine mirror by default. A repository variable/build arg can
-# override it for environments that require a regional mirror.
 RUN if [ "$ALPINE_MIRROR" != "dl-cdn.alpinelinux.org" ]; then \
       sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories; \
     fi
 
-FROM base AS builder
-ARG NPM_REGISTRY
-
-RUN apk add --no-cache python3 make g++ linux-headers
-
-COPY package.json ./
+COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
-    npm install \
-      --registry="${NPM_REGISTRY}" \
-      --fetch-retries=5 \
-      --fetch-retry-factor=2 \
-      --fetch-retry-mintimeout=10000 \
-      --fetch-retry-maxtimeout=120000 \
-      --fetch-timeout=300000
+    npm ci --registry="${NPM_REGISTRY}"
 
-COPY . ./
-ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm run build
+COPY web/ ./
+# `web/src/shared/constants/config.js` reads `../../../package.json` (aliased to the
+# repo root) for the product version printed in the dashboard.
+COPY package.json /app/package.json
+RUN npx vite build
 
-# https://github.com/decolua/9router/issues/5245
-# wreq-js and playwright-core are lazy runtime dependencies (loaded by
-# lazyRuntime.js via createRequire). Next standalone tracing does not include
-# them, so OpenCode Free fails with HTTP 502 ("resolve is undefined").
-# Install them (with their native bindings/transitive deps) in an isolated dir
-# so the runner stage can copy them into /app/node_modules.
-RUN --mount=type=cache,target=/root/.npm \
-    mkdir -p /opt/lazy-runtime && cd /opt/lazy-runtime && \
-    npm init -y >/dev/null && \
-    npm install --no-save \
-      --registry="${NPM_REGISTRY}" \
-      --fetch-retries=5 \
-      --fetch-retry-factor=2 \
-      --fetch-retry-mintimeout=10000 \
-      --fetch-retry-maxtimeout=120000 \
-      --fetch-timeout=300000 \
-      wreq-js playwright-core
+FROM ${RUST_IMAGE} AS builder
+ARG ALPINE_MIRROR
+WORKDIR /app/rust
 
-FROM ${NODE_IMAGE} AS runner
+RUN if [ "$ALPINE_MIRROR" != "dl-cdn.alpinelinux.org" ]; then \
+      sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories; \
+    fi
+
+RUN apk add --no-cache musl-dev
+COPY rust/ ./
+RUN --mount=type=cache,target=/app/rust/target \
+    --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo build --release -p server \
+ && cp target/release/server /usr/local/bin/5router-server
+
+FROM alpine:3.20 AS runner
 ARG ALPINE_MIRROR
 ARG APP_VERSION
 WORKDIR /app
@@ -60,46 +50,35 @@ RUN if [ "$ALPINE_MIRROR" != "dl-cdn.alpinelinux.org" ]; then \
       sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories; \
     fi
 
-LABEL org.opencontainers.image.title="9router" \
+LABEL org.opencontainers.image.title="5router" \
       org.opencontainers.image.version="${APP_VERSION}"
 
-ENV NODE_ENV=production
-ENV PORT=20128
+# The rebrand's own port, so a container never claims 9Router's 20128 on the
+# host. The CI publish workflow probes this same internal port.
+ENV PORT=60606
 ENV HOSTNAME=0.0.0.0
-ENV NEXT_TELEMETRY_DISABLED=1
 ENV DATA_DIR=/app/data
+ENV SPA_DIR=/app/web/dist
+# `RuntimeConfig::app_version` reads this env var; the build arg alone only
+# labels the image, which made `/api/version` report the checked-in product version.
+ENV APP_VERSION=${APP_VERSION}
+# `nobody` has no home in Alpine. Pointing HOME at the writable data dir keeps
+# the `~/.5router` fallback from silently relocating data to /tmp.
+ENV HOME=/app/data
 
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/custom-server.js ./custom-server.js
-COPY --from=builder /app/open-sse ./open-sse
-# Next file tracing can omit sibling files; MITM runs server.js as a separate process.
-COPY --from=builder /app/src/mitm ./src/mitm
-# Standalone node_modules may omit deps only required by the MITM child process.
-COPY --from=builder /app/node_modules/node-forge ./node_modules/node-forge
-# Ensure `next` is available at runtime in case tracing did not include it.
-COPY --from=builder /app/node_modules/next ./node_modules/next
-# sql.js loads dist/sql-wasm.wasm by path at runtime; tracing only follows JS imports,
-# so the last-resort DB driver would abort with ENOENT on the missing binary.
-COPY --from=builder /app/node_modules/sql.js ./node_modules/sql.js
-# node-machine-id is createRequire-loaded at runtime; tracing omits it.
-COPY --from=builder /app/node_modules/node-machine-id ./node_modules/node-machine-id
-# wreq-js + playwright-core (and deps) are lazy-loaded at runtime and omitted by
-# tracing. See https://github.com/decolua/9router/issues/5245
-COPY --from=builder /opt/lazy-runtime/node_modules/. ./node_modules/
+# Node binary is kept only for the optional pxpipe/playwright helper that shells
+# out to `node`; the HTTP server itself is the Rust binary.
+RUN apk add --no-cache nodejs su-exec ffmpeg
 
-RUN mkdir -p /app/data && chown -R node:node /app && \
-  mkdir -p /app/data-home && chown node:node /app/data-home && \
-  ln -sf /app/data-home /root/.9router 2>/dev/null || true
+COPY --from=builder /usr/local/bin/5router-server /app/5router-server
+COPY --from=web /app/web/dist ./web/dist
+COPY package.json ./package.json
 
-# Avoid a full distribution upgrade in the runtime image. It makes builds less
-# reproducible and is unrelated to installing the runtime entrypoint helper.
-RUN apk add --no-cache su-exec ffmpeg && \
-  printf '#!/bin/sh\nchown -R node:node /app/data /app/data-home 2>/dev/null\nexec su-exec node "$@"\n' > /entrypoint.sh && \
-  chmod +x /entrypoint.sh
+RUN mkdir -p /app/data && chown -R nobody:nobody /app \
+ && printf '#!/bin/sh\n# A bind-mounted $DATA_DIR arrives owned by the host UID; make it writable\n# before dropping privileges, as the 9Router image did.\nchown -R nobody:nobody /app/data 2>/dev/null\nexec su-exec nobody "$@"\n' > /entrypoint.sh \
+ && chmod +x /entrypoint.sh
 
-EXPOSE 20128
+EXPOSE 60606
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["node", "custom-server.js"]
+CMD ["/app/5router-server"]

@@ -1,6 +1,6 @@
 # ☁️ Despliegue en la nube
 
-Despliega 9Router en VPS o Docker para acceso remoto y uso en producción.
+Despliega 5Router en VPS o Docker para acceso remoto y uso en producción.
 
 ---
 
@@ -16,8 +16,8 @@ Despliega 9Router en VPS o Docker para acceso remoto y uso en producción.
 ### Paso 1: Clonar el repositorio
 
 ```bash
-git clone https://github.com/decolua/9router.git
-cd 9router/app
+git clone https://github.com/keyzakyy-dev/5router.git
+cd 5router/app
 ```
 
 ### Paso 2: Instalar dependencias
@@ -39,7 +39,7 @@ Crea un archivo `.env` o exporta variables:
 ```bash
 export JWT_SECRET="your-secure-secret-change-this-to-random-string"
 export INITIAL_PASSWORD="your-secure-password"
-export DATA_DIR="/var/lib/9router"
+export DATA_DIR="/var/lib/5router"
 export NODE_ENV="production"
 ```
 
@@ -49,15 +49,15 @@ export NODE_ENV="production"
 |----------|---------|-------------|
 | `JWT_SECRET` | Auto-generado | **¡DEBE cambiarse en producción!** Usado para firmar tokens JWT |
 | `INITIAL_PASSWORD` | `123456` | Contraseña de login del dashboard |
-| `DATA_DIR` | `~/.9router` | Ruta de almacenamiento de la base de datos |
+| `DATA_DIR` | `~/.5router` | Ruta de almacenamiento de la base de datos |
 | `NODE_ENV` | `development` | Establece a `production` para despliegue |
 | `ENABLE_REQUEST_LOGS` | `false` | Habilita logs de debug de request/response |
 
 ### Paso 5: Crear el directorio de datos
 
 ```bash
-sudo mkdir -p /var/lib/9router
-sudo chown $USER:$USER /var/lib/9router
+sudo mkdir -p /var/lib/5router
+sudo chown $USER:$USER /var/lib/5router
 ```
 
 ### Paso 6: Iniciar la aplicación
@@ -74,8 +74,8 @@ PM2 mantiene tu aplicación corriendo y la reinicia en caso de crash:
 # Instalar PM2 globalmente
 npm install -g pm2
 
-# Iniciar 9Router con PM2
-pm2 start npm --name 9router -- start
+# Iniciar 5Router con PM2
+pm2 start npm --name 5router -- start
 
 # Guardar la configuración de PM2
 pm2 save
@@ -89,13 +89,13 @@ pm2 startup
 
 ```bash
 # Ver logs
-pm2 logs 9router
+pm2 logs 5router
 
 # Reiniciar aplicación
-pm2 restart 9router
+pm2 restart 5router
 
 # Detener aplicación
-pm2 stop 9router
+pm2 stop 5router
 
 # Ver estado
 pm2 status
@@ -130,7 +130,7 @@ COPY . .
 RUN npm run build
 
 # Expose ports
-EXPOSE 3000 20128
+EXPOSE 3000 60606
 
 # Set environment variables
 ENV NODE_ENV=production
@@ -147,17 +147,17 @@ CMD ["npm", "run", "start"]
 
 ```bash
 # Construir imagen
-docker build -t 9router .
+docker build -t 5router .
 
 # Ejecutar contenedor
 docker run -d \
-  --name 9router \
+  --name 5router \
   -p 3000:3000 \
-  -p 20128:20128 \
+  -p 60606:60606 \
   -e JWT_SECRET="your-secure-secret-change-this" \
   -e INITIAL_PASSWORD="your-secure-password" \
-  -v 9router-data:/app/data \
-  9router
+  -v 5router-data:/app/data \
+  5router
 ```
 
 ### Opción 2: Docker Compose
@@ -168,23 +168,23 @@ Crea `docker-compose.yml`:
 version: '3.8'
 
 services:
-  9router:
+  5router:
     build: .
-    container_name: 9router
+    container_name: 5router
     ports:
       - "3000:3000"
-      - "20128:20128"
+      - "60606:60606"
     environment:
       - NODE_ENV=production
       - JWT_SECRET=your-secure-secret-change-this
       - INITIAL_PASSWORD=your-secure-password
       - DATA_DIR=/app/data
     volumes:
-      - 9router-data:/app/data
+      - 5router-data:/app/data
     restart: unless-stopped
 
 volumes:
-  9router-data:
+  5router-data:
 ```
 
 **Ejecutar con Docker Compose:**
@@ -223,7 +223,7 @@ sudo apt install nginx
 
 ### Paso 2: Configurar Nginx
 
-Crea `/etc/nginx/sites-available/9router`:
+Crea `/etc/nginx/sites-available/5router`:
 
 ```nginx
 server {
@@ -247,7 +247,7 @@ server {
     ssl_ciphers HIGH:!aNULL:!MD5;
     ssl_prefer_server_ciphers on;
 
-    # Proxy to 9Router
+    # Proxy to 5Router
     location / {
         proxy_pass http://localhost:3000;
         proxy_http_version 1.1;
@@ -266,7 +266,7 @@ server {
 
     # API endpoint
     location /v1 {
-        proxy_pass http://localhost:20128;
+        proxy_pass http://localhost:60606;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -284,7 +284,7 @@ server {
 
 ```bash
 # Crear enlace simbólico
-sudo ln -s /etc/nginx/sites-available/9router /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/5router /etc/nginx/sites-enabled/
 
 # Probar configuración
 sudo nginx -t
@@ -333,9 +333,9 @@ sudo ufw allow 22/tcp
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
 
-# Si NO usas proxy reverso, permite los puertos de 9Router
+# Si NO usas proxy reverso, permite los puertos de 5Router
 sudo ufw allow 3000/tcp
-sudo ufw allow 20128/tcp
+sudo ufw allow 60606/tcp
 
 # Habilitar firewall
 sudo ufw enable
@@ -363,22 +363,22 @@ ssh -L 3000:localhost:3000 user@your-server.com
 # Actualizar paquetes del sistema
 sudo apt update && sudo apt upgrade -y
 
-# Actualizar 9Router
-cd /path/to/9router/app
+# Actualizar 5Router
+cd /path/to/5router/app
 git pull
 npm install
 npm run build
-pm2 restart 9router
+pm2 restart 5router
 ```
 
 ### 5. Estrategia de respaldo
 
 ```bash
 # Respaldar el directorio de datos
-tar -czf 9router-backup-$(date +%Y%m%d).tar.gz /var/lib/9router
+tar -czf 5router-backup-$(date +%Y%m%d).tar.gz /var/lib/5router
 
 # Respaldo automatizado diario (agregar a crontab)
-0 2 * * * tar -czf /backups/9router-$(date +\%Y\%m\%d).tar.gz /var/lib/9router
+0 2 * * * tar -czf /backups/5router-$(date +\%Y\%m\%d).tar.gz /var/lib/5router
 ```
 
 ---
@@ -392,7 +392,7 @@ tar -czf 9router-backup-$(date +%Y%m%d).tar.gz /var/lib/9router
 pm2 status
 
 # Ver logs
-pm2 logs 9router --lines 100
+pm2 logs 5router --lines 100
 
 # Monitorear recursos
 pm2 monit
@@ -418,7 +418,7 @@ htop
 df -h
 
 # Conexiones de red
-netstat -tulpn | grep -E '3000|20128'
+netstat -tulpn | grep -E '3000|60606'
 ```
 
 ---
@@ -429,20 +429,20 @@ netstat -tulpn | grep -E '3000|20128'
 
 ```bash
 # Verificar logs
-pm2 logs 9router
+pm2 logs 5router
 
 # Verificar si los puertos están en uso
 sudo lsof -i :3000
-sudo lsof -i :20128
+sudo lsof -i :60606
 
 # Verificar variables de entorno
-pm2 env 9router
+pm2 env 5router
 ```
 
 ### Nginx 502 Bad Gateway
 
 ```bash
-# Verificar si 9Router está corriendo
+# Verificar si 5Router está corriendo
 pm2 status
 
 # Verificar logs de error de Nginx
@@ -460,8 +460,8 @@ Asegúrate de que `proxy_buffering off` esté configurado en Nginx para soporte 
 
 ```bash
 # Corregir permisos del directorio de datos
-sudo chown -R $USER:$USER /var/lib/9router
-chmod 755 /var/lib/9router
+sudo chown -R $USER:$USER /var/lib/5router
+chmod 755 /var/lib/5router
 ```
 
 ---

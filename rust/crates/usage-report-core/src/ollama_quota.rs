@@ -118,7 +118,7 @@ mod tests {
     }
 
     // Expected values measured from the live source via
-    // `tests/compat/usage-report-crosscheck.mjs`.
+    // the removed oracle crosscheck.
     #[test]
     fn the_ratio_is_coerced_then_clamped() {
         assert_eq!(quota(json!(0.5))["used"], json!(50));

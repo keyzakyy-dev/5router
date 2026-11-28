@@ -1,22 +1,27 @@
-// SPA entry. Mirrors src/app/layout.js: same provider order and the same three body
-// children in the same order (empty hidden div, page, route announcer). Rendered straight
-// into <body> so the DOM has no extra wrapper element.
+// SPA entry. Provider order and body children (empty hidden div, page, route
+// announcer) are fixed; rendered straight into <body> so the DOM has no wrapper.
 import { StrictMode, Component, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 
+import "material-symbols/outlined.css";
+import "@/app/globals.css";
+// next/font/google generated this variable on the reference document; the SPA carries
+// the same rule and font-face list so `--font-inter` resolves identically.
+import "@/app/font-vars.css";
+
 import { ThemeProvider } from "@/shared/components/ThemeProvider";
 import { RuntimeI18nProvider } from "@/i18n/RuntimeI18nProvider";
-import { GoogleAnalytics } from "@next/third-parties/google";
+import { GoogleAnalytics } from "@/router/google-analytics.js";
 
 import LoginPage from "@/app/login/page";
 import LandingPage from "@/app/landing/page";
 import CallbackPage from "@/app/callback/page";
-import NotFound from "@/shims/not-found.jsx";
-import { RouteAnnouncer } from "@/shims/route-announcer.jsx";
+import NotFound from "@/router/not-found.jsx";
+import { RouteAnnouncer } from "@/router/route-announcer.jsx";
 import { DashboardLayout } from "@/shared/components";
 
-import { DashboardPage, EndpointPage, CLIToolsPage, ToolDetailPage } from "@/shims/server-pages.jsx";
+import { DashboardPage, EndpointPage, CLIToolsPage, ToolDetailPage } from "@/router/server-pages.jsx";
 import BasicChatPage from "@/app/(dashboard)/dashboard/basic-chat/page";
 import CombosPage from "@/app/(dashboard)/dashboard/combos/page";
 import ConsoleLogPage from "@/app/(dashboard)/dashboard/console-log/page";
@@ -46,7 +51,7 @@ import PricingPage from "@/app/dashboard/settings/pricing/page";
 class NotFoundBoundary extends Component {
   state = { notFound: false };
   static getDerivedStateFromError(e) {
-    return e?.message === "NEXT_NOT_FOUND" ? { notFound: true } : null;
+    return e?.message === "ROUTE_NOT_FOUND" ? { notFound: true } : null;
   }
   render() {
     return this.state.notFound ? <NotFound title="first" /> : this.props.children;
@@ -91,7 +96,7 @@ function Root() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/landing" element={<LandingPage />} />
           <Route path="/callback" element={<CallbackPage />} />
-          {/* src/app/(dashboard)/layout.js wraps every dashboard page in DashboardLayout. */}
+          {/* Every dashboard page is wrapped in DashboardLayout. */}
           <Route element={<DashboardLayout><NotFoundBoundary key={pathname}><Outlet /></NotFoundBoundary></DashboardLayout>}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/dashboard/endpoint" element={<EndpointPage />} />
@@ -126,7 +131,7 @@ function Root() {
       </RuntimeI18nProvider>
       <RouteAnnouncer />
     </ThemeProvider>
-    {/* src/app/layout.js:55 — a sibling of ThemeProvider, last child of <body>. */}
+    {/* Last child of <body>, sibling of ThemeProvider. */}
     <GoogleAnalytics gaId="G-LC959F603F" />
     </>
   );

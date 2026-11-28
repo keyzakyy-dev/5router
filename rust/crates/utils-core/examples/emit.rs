@@ -1,4 +1,4 @@
-//! Emits Cluster 1b results as JSON for `tests/compat/utils-crosscheck.mjs`.
+//! Emits Cluster 1b results as JSON for the removed crosscheck harness.
 //!
 //! Inputs are fixed literals listed below, mirrored by the JS side. Nothing is
 //! generated from the JS here: this is a behaviour comparison, not a table copy.

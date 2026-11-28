@@ -1,5 +1,5 @@
 //! Emits `codex.js` request-shaping results for
-//! `tests/compat/codex-executor-crosscheck.mjs`.
+//! the removed crosscheck harness.
 
 use std::io::Read;
 

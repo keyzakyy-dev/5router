@@ -8,12 +8,12 @@ export const APP_CONFIG = {
 };
 
 // The changelog is this project's own `CHANGELOG.md`, so it points at the
-// 5Router repository. 5Router has no donate endpoint yet, so `donateUrl` keeps
-// the upstream host rather than linking a domain that does not resolve; swap it
-// once a 5Router donation endpoint exists.
+// 5Router repository. 5Router has no public domain or donation endpoint yet, so
+// `donateUrl` is null: the Donate modal is not rendered and no request is made
+// to the upstream 9Router service. Set it once a 5Router endpoint exists.
 export const GITHUB_CONFIG = {
   changelogUrl: "https://raw.githubusercontent.com/keyzakyy-dev/5router/refs/heads/master/CHANGELOG.md",
-  donateUrl: "https://9router.com/api/donate",
+  donateUrl: null,
 };
 
 // Updater configuration

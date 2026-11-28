@@ -1,5 +1,5 @@
 //! Emits `translateRequest` results for
-//! `tests/compat/translator-dispatch-crosscheck.mjs`.
+//! the removed crosscheck harness.
 //!
 //! Every case runs the real pipeline (strip → normalize → tool ids → thinking →
 //! pair → target cleanup) with a fixed clock, so the comparison covers the

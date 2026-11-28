@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Card, Button, Badge, Input, ModelSelectModal } from "@/shared/components";
 import { TOOL_HOSTS } from "@/shared/constants/mitmToolHosts";
-import Image from "next/image";
+import Image from "@/router/image.jsx";
 
 /**
  * Per-tool MITM card — shows DNS status + model mappings.

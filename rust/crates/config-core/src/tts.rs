@@ -1,7 +1,7 @@
 //! Port of `open-sse/config/ttsModels.js` and `open-sse/config/googleTtsLanguages.js`.
 //!
 //! The tables are generated from the live JS modules by
-//! `tests/compat/gen-config-core-tables.mjs` (see `tables_generated.rs`), so a
+//! the removed oracle crosscheck (see `tables_generated.rs`), so a
 //! drift in either side fails the crosscheck instead of being hand-copied
 //! incorrectly. Field order inside a `Voice` is preserved because the object is
 //! serialised straight to the client.

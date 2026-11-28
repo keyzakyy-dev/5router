@@ -1,4 +1,4 @@
-//! Emits the Rust results for `tests/compat/web-tools-crosscheck.mjs`.
+//! Emits the Rust results for the removed crosscheck harness.
 //!
 //! Reads a JSON array of cases on stdin and prints a JSON array of results, so
 //! the JS side can diff the two directly. Every case names the JS function it

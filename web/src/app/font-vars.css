@@ -1,0 +1,5 @@
+/* Port of next/font/google's emitted CSS for `Inter({subsets:["latin"],variable:"--font-inter"})`.
+   The font-face list is web/public/fonts/inter.css; this file is the variable + fallback
+   metrics Next also generated, kept byte-identical so the dashboard's typography does not shift. */
+@font-face{font-family:Inter Fallback;src:local(Arial);ascent-override:90.44%;descent-override:22.52%;line-gap-override:0.0%;size-adjust:107.12%}
+._09p2wq_variable{--font-inter:"Inter", "Inter Fallback"}

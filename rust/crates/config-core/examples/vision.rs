@@ -1,4 +1,4 @@
-//! Bulk harness for `tests/compat/vision-crosscheck.mjs`.
+//! Bulk harness for the removed crosscheck harness.
 //!
 //! Reads a JSON array of model-id strings on stdin and prints a JSON array of
 //! booleans, one per entry, in order. Lets the crosscheck sweep every real model

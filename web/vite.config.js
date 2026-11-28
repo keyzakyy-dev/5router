@@ -88,39 +88,24 @@ export default defineConfig({
   ],
   resolve: {
     alias: [
-      // next/* → shims (components stay byte-identical)
-      { find: /^next\/link$/, replacement: r("src/shims/next-link.jsx") },
-      { find: /^next\/navigation$/, replacement: r("src/shims/navigation.js") },
-      { find: /^next\/image$/, replacement: r("src/shims/next-image.jsx") },
-      { find: /^next\/dynamic$/, replacement: r("src/shims/next-dynamic.js") },
-      { find: /^next\/font\/google$/, replacement: r("src/shims/next-font-google.js") },
-      { find: /^@next\/third-parties\/google$/, replacement: r("src/shims/third-parties-google.js") },
-
       // server-only modules reachable from the client graph
-      { find: /^@\/lib\/consoleLogBuffer$/, replacement: r("src/shims/consoleLogBuffer.js") },
-      { find: /^@\/lib\/network\/initOutboundProxy$/, replacement: r("src/shims/initOutboundProxy.js") },
-      { find: /^@\/lib\/network\/connectionProxy$/, replacement: r("src/shims/connectionProxy.js") },
-      { find: /^@\/lib\/localDb$/, replacement: r("src/shims/localDb.js") },
-      { find: /^@\/lib\/tunnel$/, replacement: r("src/shims/tunnel.js") },
-      { find: /^@\/lib\/mitmAliasCache$/, replacement: r("src/shims/mitmAliasCache.js") },
-      { find: /^@\/lib\/mcp\/stdioSseBridge$/, replacement: r("src/shims/stdioSseBridge.js") },
-      { find: /^@\/shared\/services\/initializeApp$/, replacement: r("src/shims/initializeApp.js") },
-      { find: /^@\/shared\/utils\/machineId$/, replacement: r("src/shims/machineId.js") },
+      { find: /^@\/lib\/consoleLogBuffer$/, replacement: r("src/router/consoleLogBuffer.js") },
+      { find: /^@\/lib\/network\/initOutboundProxy$/, replacement: r("src/router/initOutboundProxy.js") },
+      { find: /^@\/lib\/network\/connectionProxy$/, replacement: r("src/router/connectionProxy.js") },
+      { find: /^@\/lib\/localDb$/, replacement: r("src/router/localDb.js") },
+      { find: /^@\/lib\/tunnel$/, replacement: r("src/router/tunnel.js") },
+      { find: /^@\/lib\/mitmAliasCache$/, replacement: r("src/router/mitmAliasCache.js") },
+      { find: /^@\/lib\/mcp\/stdioSseBridge$/, replacement: r("src/router/stdioSseBridge.js") },
+      { find: /^@\/shared\/utils\/machineId$/, replacement: r("src/router/machineId.js") },
 
       // node builtins the registry modules touch at import time (browser placeholders)
-      { find: /^(?:node:)?os$/, replacement: r("src/shims/os.js") },
+      { find: /^(?:node:)?os$/, replacement: r("src/router/os.js") },
 
       // `src/shared/constants/config.js` reads the version from `../../../package.json`.
       // Copied into web/src, that path lands on web/package.json (0.0.0). Point it at the
       // real app version without touching the component.
       { find: /^\.\.\/\.\.\/\.\.\/package\.json$/, replacement: r("../package.json") },
 
-      // engine shared with the server
-      { find: /^open-sse\//, replacement: r("../open-sse") + "/" },
-      // open-sse/providers/shared.js imports this CommonJS module; Vite cannot read named
-      // exports from CJS in the client graph. Aliases see the raw specifier, so match the
-      // relative form the importer actually writes.
-      { find: /^(?:\.\.\/)+src\/mitm\/antigravityIdeVersion\.js$/, replacement: r("src/shims/antigravityIdeVersion.js") },
       { find: /^@\//, replacement: r("src") + "/" },
     ],
   },

@@ -24,7 +24,14 @@ concurrency:
   queue: max
 
 env:
-  DOCKERHUB_IMAGE: decolua/9router
+  # FROZEN: no approved 5Router image exists yet. The prepare job refuses to
+  # publish when DOCKER_IMAGE, or the GHCR package name, still resolves to the
+  # upstream 9Router image — which this default does. So the workflow fails
+  # safely instead of overwriting 9Router. To publish, set the repository
+  # variable DOCKER_IMAGE (owner/name) and, if wanted, GHCR_IMAGE.
+  DOCKER_IMAGE: decolua/9router
+  # Never a publish target: the upstream product this repository came from.
+  FORBIDDEN_IMAGE: decolua/9router
 
 jobs:
   prepare:
@@ -41,6 +48,7 @@ jobs:
       publish_dockerhub: ${{ steps.release.outputs.publish_dockerhub }}
       promote_latest: ${{ steps.release.outputs.promote_latest }}
       ghcr_image: ${{ steps.release.outputs.ghcr_image }}
+      docker_image: ${{ steps.release.outputs.docker_image }}
 
     steps:
       - name: Check out release tag
@@ -56,10 +64,36 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           PROMOTE_LATEST_INPUT: ${{ inputs.promote_latest && 'true' || 'false' }}
+          DOCKER_IMAGE: ${{ vars.DOCKER_IMAGE || env.DOCKER_IMAGE }}
+          FORBIDDEN_IMAGE: ${{ env.FORBIDDEN_IMAGE }}
+          GHCR_IMAGE: ${{ vars.GHCR_IMAGE }}
         run: |
           node <<'NODE'
           const fs = require("fs");
           const { execFileSync } = require("child_process");
+
+          // Publication guard: this repository builds 5Router. Publishing under
+          // the upstream 9Router image name would overwrite that product, so
+          // that target is refused until an approved 5Router image exists.
+          const dockerImage = (process.env.DOCKER_IMAGE || "").trim();
+          const forbiddenImages = (process.env.FORBIDDEN_IMAGE || "")
+            .split(",")
+            .map((value) => value.trim().toLowerCase())
+            .filter(Boolean);
+          // Empty would mean `docker push :latest`, so it is refused outright.
+          if (!dockerImage) {
+            console.error("DOCKER_IMAGE is empty: an image name must be chosen explicitly");
+            process.exit(1);
+          }
+          const target = dockerImage.toLowerCase().split(":")[0];
+          if (forbiddenImages.some((name) => target === name)) {
+            console.error(
+              `Refusing to publish this build to ${dockerImage}: that is the 9Router image ` +
+                `namespace, and these artifacts are 5Router. Set the repository variable ` +
+                `DOCKER_IMAGE to the approved 5Router image name first.`
+            );
+            process.exit(1);
+          }
 
           const tag = process.env.RELEASE_TAG || "";
           const match = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/.exec(tag);
@@ -103,9 +137,28 @@ jobs:
             process.exit(1);
           }
 
+          // GHCR defaults to this repository's own package, which belongs to the
+          // fork. It must not resolve to the 9Router image either.
+          const configuredGhcr = (process.env.GHCR_IMAGE || "").trim().toLowerCase();
+          const ghcrImage = (
+            configuredGhcr || `ghcr.io/${process.env.REPOSITORY.toLowerCase()}`
+          ).replace(/\/+$/, "");
+          if (forbiddenImages.some((name) => ghcrImage === `ghcr.io/${name}`)) {
+            console.error(`Refusing to publish to ${ghcrImage}: 9Router's GHCR image namespace`);
+            process.exit(1);
+          }
+          if (ghcrImage === target) {
+            console.error(`GHCR image and DOCKER_IMAGE are the same (${target}); pick distinct names`);
+            process.exit(1);
+          }
+          // `owner/name` only: Docker Hub has no registry host prefix and a bare
+          // name would publish to the implicit `library/` organisation.
+          if (!/^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)+$/.test(target)) {
+            console.error(`DOCKER_IMAGE must be a namespaced image like owner/name, got: ${dockerImage}`);
+            process.exit(1);
+          }
+
           const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-          const publishDockerHub = process.env.REPOSITORY === "decolua/9router";
-          const ghcrImage = `ghcr.io/${process.env.REPOSITORY.toLowerCase()}`;
           const isPrerelease = version.includes("-");
           const promoteLatest = (process.env.EVENT_NAME === "push" && !isPrerelease)
             || process.env.PROMOTE_LATEST_INPUT === "true";
@@ -114,7 +167,10 @@ jobs:
           fs.appendFileSync(output, `tag=${tag}\n`);
           fs.appendFileSync(output, `version=${version}\n`);
           fs.appendFileSync(output, `commit=${commit}\n`);
-          fs.appendFileSync(output, `publish_dockerhub=${publishDockerHub}\n`);
+          // Docker Hub had no run of its own: it mirrored the GHCR image under a
+          // second name. One approved DOCKER_IMAGE decides both.
+          fs.appendFileSync(output, `docker_image=${dockerImage}\n`);
+          fs.appendFileSync(output, `publish_dockerhub=${dockerImage.includes("/")}\n`);
           fs.appendFileSync(output, `promote_latest=${promoteLatest}\n`);
           fs.appendFileSync(output, `ghcr_image=${ghcrImage}\n`);
 
@@ -207,11 +263,11 @@ jobs:
           docker run --detach \
             --name "$container" \
             --platform "$PLATFORM" \
-            --publish 20128:20128 \
+            --publish 60606:60606 \
             "${GHCR_IMAGE}@${IMAGE_DIGEST}"
 
           for attempt in {1..45}; do
-            if curl --fail --silent --show-error http://127.0.0.1:20128/api/health; then
+            if curl --fail --silent --show-error http://127.0.0.1:60606/api/health; then
               echo "${PLATFORM} health check passed"
               exit 0
             fi
@@ -323,11 +379,11 @@ jobs:
           docker run --detach \
             --name "$container" \
             --platform linux/amd64 \
-            --publish 20128:20128 \
+            --publish 60606:60606 \
             "${GHCR_IMAGE}:${VERSION}"
 
           for attempt in {1..30}; do
-            if curl --fail --silent --show-error http://127.0.0.1:20128/api/health; then
+            if curl --fail --silent --show-error http://127.0.0.1:60606/api/health; then
               echo "Resolved version manifest health check passed"
               exit 0
             fi
@@ -351,7 +407,7 @@ jobs:
       - name: Publish version image to Docker Hub
         if: needs.prepare.outputs.publish_dockerhub == 'true'
         env:
-          DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
+          DOCKERHUB_IMAGE: ${{ needs.prepare.outputs.docker_image }}
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -387,7 +443,7 @@ jobs:
       - name: Promote verified version to latest
         if: needs.prepare.outputs.promote_latest == 'true'
         env:
-          DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
+          DOCKERHUB_IMAGE: ${{ needs.prepare.outputs.docker_image }}
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
           PUBLISH_DOCKERHUB: ${{ needs.prepare.outputs.publish_dockerhub }}
           VERSION: ${{ needs.prepare.outputs.version }}

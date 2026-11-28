@@ -1,5 +1,5 @@
 //! The relay programs shipped to the edge vendors — generated from the JS
-//! sources by `tests/compat/gen-relay-sources.mjs`. Do not edit by hand.
+//! sources by the removed oracle crosscheck. Do not edit by hand.
 //!
 //! These strings are deployed, not interpreted, so they must stay byte-identical
 //! to `src/app/api/proxy-pools/*-deploy/route.js` and
@@ -45,7 +45,7 @@ export default {
   async fetch(request, env, ctx) {
     const target = request.headers.get("x-relay-target");
     const relayPath = request.headers.get("x-relay-path") || "/";
-
+    
     if (!target) {
       return new Response(JSON.stringify({ error: "Missing x-relay-target header" }), {
         status: 400,
@@ -192,6 +192,6 @@ pub const NETLIFY_RELAY_FUNCTION_SOURCE: &str = r#"exports.handler = async (even
 "#;
 
 pub const NETLIFY_INDEX_HTML: &str = r#"<!doctype html>
-<html><head><meta charset="utf-8"><title>5Router Relay</title></head>
-<body><p>5Router relay function lives at <code>/.netlify/functions/relay</code>.</p></body></html>
+<html><head><meta charset="utf-8"><title>9Router Relay</title></head>
+<body><p>9Router relay function lives at <code>/.netlify/functions/relay</code>.</p></body></html>
 "#;

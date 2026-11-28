@@ -1,6 +1,6 @@
 # 入门指南
 
-5 分钟启动 9Router,开始智能路由 AI 请求。
+5 分钟启动 5Router,开始智能路由 AI 请求。
 
 ---
 
@@ -9,7 +9,7 @@
 ### 1. 安装
 
 ```bash
-npm install -g 9router
+npm install -g 5router
 ```
 
 **要求:** Node.js 20+([安装详情](getting-started/installation.md))
@@ -17,10 +17,10 @@ npm install -g 9router
 ### 2. 启动
 
 ```bash
-9router
+5router
 ```
 
-🎉 **仪表盘自动打开** 地址为 `http://localhost:20128`
+🎉 **仪表盘自动打开** 地址为 `http://localhost:60606`
 
 - 默认密码:`123456`(在仪表盘中修改)
 - API key 自动生成
@@ -43,7 +43,7 @@ npm install -g 9router
 **示例:Claude Code**
 1. 点击 "Connect Claude Code"
 2. 用你的 Claude 账户登录
-3. 授权 9Router
+3. 授权 5Router
 4. ✅ 完成!使用模型:`cc/claude-opus-4-5-20251101`
 
 #### 方式 B:API Key(低价提供商)
@@ -83,14 +83,14 @@ npm install -g 9router
 
 ## 4. 在 CLI 工具中使用
 
-将你的编码工具指向 9Router:
+将你的编码工具指向 5Router:
 
 ### Cursor IDE
 
 ```
 Settings → Models → Advanced:
-  OpenAI API Base URL: http://localhost:20128/v1
-  OpenAI API Key: [从 9router 仪表盘获取]
+  OpenAI API Base URL: http://localhost:60606/v1
+  OpenAI API Key: [从 5router 仪表盘获取]
   Model: cc/claude-opus-4-5-20251101
 ```
 
@@ -100,8 +100,8 @@ Settings → Models → Advanced:
 
 ```json
 {
-  "anthropic_api_base": "http://localhost:20128/v1",
-  "anthropic_api_key": "your-9router-api-key"
+  "anthropic_api_base": "http://localhost:60606/v1",
+  "anthropic_api_key": "your-5router-api-key"
 }
 ```
 
@@ -109,7 +109,7 @@ Settings → Models → Advanced:
 
 ```
 Provider: OpenAI Compatible
-Base URL: http://localhost:20128/v1
+Base URL: http://localhost:60606/v1
 API Key: [从仪表盘获取]
 Model: cc/claude-opus-4-5-20251101
 ```
@@ -117,8 +117,8 @@ Model: cc/claude-opus-4-5-20251101
 ### Codex CLI
 
 ```bash
-export OPENAI_BASE_URL="http://localhost:20128"
-export OPENAI_API_KEY="your-9router-api-key"
+export OPENAI_BASE_URL="http://localhost:60606"
+export OPENAI_API_KEY="your-5router-api-key"
 
 codex "your prompt"
 ```
@@ -242,6 +242,6 @@ CLI 中使用: premium-coding
 
 ## 需要帮助?
 
-- **网站**: [9router.com](https://9router.com)
-- **GitHub**: [github.com/decolua/9router](https://github.com/decolua/9router)
-- **Issues**: [github.com/decolua/9router/issues](https://github.com/decolua/9router/issues)
+- **网站**: 5router.com
+- **GitHub**: [keyzakyy-dev/5router](https://github.com/keyzakyy-dev/5router)
+- **Issues**: [keyzakyy-dev/5router/issues](https://github.com/keyzakyy-dev/5router/issues)

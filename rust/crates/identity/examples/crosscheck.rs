@@ -1,4 +1,4 @@
-// Cross-check CLI used by tests/compat/identity-crosscheck.mjs.
+// Cross-check CLI for this crate's oracle comparison (the JS suite it drove was removed with the oracle).
 // Reads a JSON request on stdin, writes a JSON response on stdout.
 use identity::*;
 use serde_json::{json, Value};

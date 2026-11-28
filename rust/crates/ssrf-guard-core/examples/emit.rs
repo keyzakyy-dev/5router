@@ -1,4 +1,4 @@
-//! Emits `assert_public_url` verdicts for `tests/compat/ssrf-guard-crosscheck.mjs`.
+//! Emits `assert_public_url` verdicts for the removed crosscheck harness.
 
 use serde_json::{json, Map, Value};
 use ssrf_guard_core::assert_public_url;

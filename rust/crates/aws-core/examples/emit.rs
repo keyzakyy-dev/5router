@@ -1,4 +1,4 @@
-//! Emits aws-core results as JSON for `tests/compat/aws-crosscheck.mjs`.
+//! Emits aws-core results as JSON for the removed crosscheck harness.
 //!
 //! Frame cases carry hex in both directions: a JS-produced frame for Rust to
 //! parse, and a Rust-produced frame for JS to parse. Signing cases carry every

@@ -1,4 +1,4 @@
-//! Crosscheck probe for `tests/compat/vertex-crosscheck.mjs`.
+//! Crosscheck probe for the removed crosscheck harness.
 //!
 //! Reads credential shapes and prints `parse*` verdicts plus the `build_url`
 //! answer for each case.

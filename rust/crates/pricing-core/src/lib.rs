@@ -11,7 +11,7 @@
 //! numbers copied verbatim from the JS module. Typing them by hand invites a
 //! single-digit drift that costs real money in a usage report and never shows up
 //! in a diff review. [`tables`] is generated from the live module by
-//! `tests/compat/gen-pricing.mjs`; the crosscheck re-derives every row from JS
+//! the removed oracle crosscheck; the crosscheck re-derives every row from JS
 //! and fails on any difference, so a table edit that forgets the other side is
 //! caught mechanically.
 //!

@@ -1,4 +1,4 @@
-//! Bulk harness for `tests/compat/base-model-crosscheck.mjs`.
+//! Bulk harness for the removed crosscheck harness.
 //!
 //! Reads a JSON array of model ids on stdin and prints a JSON array of their
 //! `base_model` results, in order.

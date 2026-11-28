@@ -1,4 +1,4 @@
-//! Emits every Cluster 1a table as JSON so `tests/compat/config-crosscheck.mjs`
+//! Emits every Cluster 1a table as JSON so the removed crosscheck harness
 //! can compare it against the live JS modules. Read-only; no arguments.
 //!
 //!   cargo run -q -p config-core --example emit
