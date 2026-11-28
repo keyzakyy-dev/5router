@@ -69,14 +69,28 @@ Result: Never stop coding, minimal cost + 20-40% token savings via RTK
 
 **1. Run the CLI:**
 
-The `5router` package is not published to npm yet, so run it from a checkout:
+The `5router` package is not published to npm yet, so run it from a checkout.
+The launcher spawns the Rust backend, which a checkout does not contain — build
+it once first:
 
 ```bash
 git clone https://github.com/keyzakyy-dev/5router.git
-cd 5router/cli && npm install && node cli.js
+cd 5router
+
+# 1. Build the Rust backend (needs cargo)
+cargo build --release --manifest-path rust/Cargo.toml -p server
+
+# 2. Build the dashboard
+npm --prefix web install && npm --prefix web run build
+
+# 3. Launch
+npm --prefix cli install && node cli/cli.js
 ```
 
 🎉 Dashboard opens at `http://localhost:60606`
+
+Already have a binary elsewhere? Point at it:
+`FIVEROUTER_BACKEND_BIN=/path/to/server node cli/cli.js`
 
 **2. Connect a FREE provider (no signup needed):**
 

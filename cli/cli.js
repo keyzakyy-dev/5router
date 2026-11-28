@@ -155,8 +155,21 @@ const backendBin = [
   try { return fs.statSync(p).isFile(); } catch { return false; }
 });
 if (!backendBin) {
+  // A git checkout has source but no binary; the npm package ships one in
+  // `app/bin/server`. Say exactly which of the two applies instead of one line.
+  const repoRoot = path.join(__dirname, "..");
+  const hasSource = (() => {
+    try { return fs.statSync(path.join(repoRoot, "rust", "Cargo.toml")).isFile(); } catch { return false; }
+  })();
   console.error("Error: Rust backend binary not found.");
-  console.error("Build it (cargo build -p server) or set FIVEROUTER_BACKEND_BIN.");
+  if (hasSource) {
+    console.error("This is a source checkout. Build it first:");
+    console.error("  cd \"" + path.join(repoRoot, "rust") + "\" && cargo build --release -p server");
+    console.error("  (then rebuild the SPA: npm --prefix \"" + path.join(repoRoot, "web") + "\" install && npm run build)");
+  } else {
+    console.error("The npm package is missing app/bin/server — reinstall 5router.");
+  }
+  console.error("Or point at an existing binary: FIVEROUTER_BACKEND_BIN=/path/to/server 5router");
   process.exit(1);
 }
 // Packaged → <pkg>/app; source checkout → repo root (so `web/dist` resolves).
@@ -164,8 +177,6 @@ const backendCwd = backendBin === PACKAGED_BACKEND ? PACKAGED_APP_DIR : path.joi
 
 // Built SPA to serve, if this checkout has one. `SPA_DIR` wins; without any
 // directory the server stays API-only, which is the documented behaviour.
-// The Vite build currently lives in the Track-B worktree, so `FIVEROUTER_WEB_DIST`
-// points at it until `web/dist` is committed here.
 const spaDir = (() => {
   // `FIVEROUTER_WEB_DIST` is the documented switch; the generic `SPA_DIR`
   // stays as a fallback for existing scripts.
