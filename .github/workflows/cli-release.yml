@@ -327,28 +327,38 @@ jobs:
         run: |
           set -euo pipefail
           # A publish is accepted asynchronously ("your package is being
-          # processed"), so poll until the packument serves the version rather
-          # than failing on the first read.
+          # processed") and the packument can lag by 10+ minutes: on v0.1.2 the
+          # two arm64 packages appeared ~9 and ~10 minutes after the npm
+          # publish call returned. Poll long enough for that, and treat a
+          # timeout as a warning rather than proof of failure — the smoke jobs
+          # install the published version for real, so they are the hard gate.
+          ATTEMPTS=60
+          DELAY=20
           on_registry() {
             local name="$1" version="$2" got=""
-            for attempt in $(seq 1 24); do
+            for attempt in $(seq 1 $ATTEMPTS); do
               got="$(npm view "${name}@${version}" version 2>/dev/null | tr -d '"' | tr -d '\n')" || true
               [[ "$got" == "$version" ]] && return 0
-              echo "  $name@$version not visible yet (attempt $attempt/24, got '${got:-none}')"
-              sleep 10
+              echo "  $name@$version not visible yet (attempt $attempt/$ATTEMPTS, got '${got:-none}')"
+              sleep "$DELAY"
             done
             return 1
           }
+          lagging=()
           for p in 5router \
                    @keyzakyy/5router-linux-x64 @keyzakyy/5router-linux-arm64 \
                    @keyzakyy/5router-darwin-x64 @keyzakyy/5router-darwin-arm64 \
                    @keyzakyy/5router-win32-x64; do
-            if ! on_registry "$p" "$VERSION"; then
-              echo "::error::$p@$VERSION never appeared on the registry"
-              exit 1
+            if on_registry "$p" "$VERSION"; then
+              echo "✅ $p@$VERSION"
+            else
+              echo "::warning::$p@$VERSION not visible after $((ATTEMPTS * DELAY))s — relying on the smoke tests"
+              lagging+=("$p@$VERSION")
             fi
-            echo "✅ $p@$VERSION"
           done
+          if [ ${#lagging[@]} -gt 0 ]; then
+            echo "Still propagating: ${lagging[*]}"
+          fi
 
       # A re-run of the same tag replaces the assets rather than failing.
       - name: Publish GitHub release
