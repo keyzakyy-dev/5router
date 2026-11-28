@@ -1,21 +1,15 @@
 {
-  "name": "9router-app",
-  "version": "0.5.123",
-  "description": "9Router web dashboard",
+  "name": "5router-app",
+  "version": "0.1.0",
+  "description": "5Router routing engine and dashboard assets",
   "private": true,
   "engines": {
     "node": ">=20.18.1"
   },
   "scripts": {
-    "dev": "next dev --port 20127",
-    "dev:webpack": "next dev --webpack --port 20127",
-    "build": "next build --webpack",
-    "postbuild": "node scripts/copy-standalone-assets.mjs",
-    "postbuild:bun": "node scripts/copy-standalone-assets.mjs",
-    "start": "node custom-server.js --port 20127",
-    "dev:bun": "bun --bun next dev --webpack --port 20127",
-    "build:bun": "bun --bun next build --webpack",
-    "start:bun": "bun ./.next/standalone/custom-server.js",
+    "dev": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "start": "cd rust && cargo run -p server",
     "cli:pack": "npm --prefix cli run pack:cli",
     "cli:publish": "npm --prefix cli run publish:cli"
   },
@@ -25,7 +19,6 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@monaco-editor/react": "^4.7.0",
-    "@next/third-parties": "^16.4.6",
     "@node-saml/node-saml": "^5.1.0",
     "@xyflow/react": "^12.10.1",
     "bcryptjs": "^3.0.3",
@@ -36,7 +29,6 @@
     "marked": "^18.0.1",
     "material-symbols": "^0.44.6",
     "monaco-editor": "^0.57.0",
-    "next": "^16.4.6",
     "node-forge": "^1.4.3",
     "node-machine-id": "^1.1.12",
     "open": "^11.0.0",
@@ -63,12 +55,13 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.18",
     "eslint": "^9",
-    "eslint-config-next": "16.4.6",
+    "next": "^16.4.6",
     "playwright-core": "^1.62.1",
     "postcss": "^8.5.6",
     "tailwindcss": "^4",
     "wreq-js": "^3.2.0"
   },
+  "comment_next": "devDependency only. It is NOT the 5Router runtime or frontend build: the dashboard is the Vite SPA in web/, served by the Rust binary. Next stays because tests/ui-baseline and tests/spike boot the JS reference through custom-server.js as the oracle the Rust port is verified against.",
   "overrides": {
     "dompurify": "^3.4.17",
     "ip-address": "^10.7.4"
