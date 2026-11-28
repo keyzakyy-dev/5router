@@ -1,0 +1,21 @@
+{
+  "name": "@5router/darwin-arm64",
+  "version": "0.1.0",
+  "description": "5Router backend binary for darwin-arm64",
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "bin/"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/keyzakyy-dev/5router.git"
+  }
+}

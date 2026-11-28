@@ -156,15 +156,22 @@ let backendBin = null;
 let backendCwd = null;
 
 async function resolveBackendBin() {
+  // npm-installed platform package first: that is the 9router-equivalent path,
+  // where the binary is already on disk and the first start needs no network.
+  const bundled = backendBinary.packagedBinary();
   const existing = [
     process.env.FIVERROUTER_BACKEND_BIN,
+    bundled,
     PACKAGED_BACKEND,
     ...backendBinary.localBuildCandidates(),
   ].filter(Boolean).find(backendBinary.isFile);
 
   if (existing) {
     backendBin = existing;
-    backendCwd = existing === PACKAGED_BACKEND ? PACKAGED_APP_DIR : path.join(__dirname, "..");
+    // A packaged binary (its own app/bin, or an @5router/<platform> package)
+    // means this is an installed 5router: the SPA is in <pkg>/app/web.
+    const packaged = existing === PACKAGED_BACKEND || existing === bundled;
+    backendCwd = packaged ? PACKAGED_APP_DIR : path.join(__dirname, "..");
     return;
   }
 

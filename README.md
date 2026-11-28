@@ -74,9 +74,11 @@ npm install -g 5router
 5router
 ```
 
-The launcher downloads the Rust backend for your platform on first start
-(~30 MB, verified against the release's `SHA256SUMS`) and caches it in
-`~/.5router/bin`, so later starts are instant.
+npm installs the backend binary for your platform as a normal dependency
+(`@5router/<platform>`, skipped automatically on the wrong OS/arch), so the
+first start needs no network — same as 9router. If npm skipped it
+(`--omit=optional`), the launcher downloads it once from the GitHub release,
+verifies it against `SHA256SUMS`, and caches it in `~/.5router/bin`.
 
 **From source instead** (a checkout ships no binary — build it once):
 

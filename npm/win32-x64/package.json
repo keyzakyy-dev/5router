@@ -1,0 +1,21 @@
+{
+  "name": "@5router/win32-x64",
+  "version": "0.1.0",
+  "description": "5Router backend binary for win32-x64",
+  "license": "MIT",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "bin/"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/keyzakyy-dev/5router.git"
+  }
+}

@@ -1,16 +1,19 @@
 // Resolves the Rust `server` binary the launcher spawns.
 //
 // Order:
-//   1. FIVERROUTER_BACKEND_BIN      — explicit path, no download
-//   2. <pkg>/app/bin/server         — shipped inside an npm package
-//   3. <repo>/rust/target/{release,debug}/server — source checkout
-//   4. ~/.5router/bin/server-<ver>  — downloaded once from the GitHub release
+//   1. FIVERROUTER_BACKEND_BIN      — explicit path
+//   2. @5router/<platform> package  — bundled by npm via optionalDependencies
+//   3. <pkg>/app/bin/server         — a self-contained CLI build
+//   4. <repo>/rust/target/{release,debug}/server — source checkout
+//   5. ~/.5router/bin/server-<ver>  — downloaded from the GitHub release
 //
-// Step 4 is what makes `npm install -g 5router && 5router` work: the binary is
-// 28 MB per platform, too big to ship in one tarball for every OS, so the
-// matching release asset is fetched on first start and cached under the data
-// dir. The download is atomic (tmp + rename) and checksum-verified against the
-// release's SHA256SUMS so a truncated or tampered file never gets executed.
+// Step 2 is the normal path for `npm install -g 5router`, matching how 9router
+// ships its whole app: npm installs only the platform package that matches the
+// host (each declares `os`/`cpu`), so the binary is already on disk and the
+// first start needs no network. Step 5 exists for installs where the optional
+// package was skipped (`--omit=optional`, an unsupported platform, or an offline
+// npm cache miss); its download is atomic (temp file + rename) and verified
+// against the release's SHA256SUMS before the file is ever executed.
 const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
@@ -29,6 +32,14 @@ const PLATFORM_ASSETS = {
   "darwin-x64": "5router-server-darwin-x64",
   "darwin-arm64": "5router-server-darwin-arm64",
   "win32-x64": "5router-server-windows-x64.exe",
+};
+
+const PACKAGE_NAMES = {
+  "linux-x64": "@5router/linux-x64",
+  "linux-arm64": "@5router/linux-arm64",
+  "darwin-x64": "@5router/darwin-x64",
+  "darwin-arm64": "@5router/darwin-arm64",
+  "win32-x64": "@5router/win32-x64",
 };
 
 function assetName() {
@@ -116,6 +127,23 @@ function parseSums(text) {
   return out;
 }
 
+/// Path exported by the installed `@5router/<platform>` package, if present.
+///
+/// `require.resolve` is used rather than a hardcoded path so npm's nested layout
+/// (`<prefix>/lib/node_modules/5router/node_modules/@5router/...`) resolves the
+/// same way in a global install and in a local `npm i`.
+function packagedBinary() {
+  const name = PACKAGE_NAMES[`${process.platform}-${process.arch}`];
+  if (!name) return null;
+  try {
+    // The platform package's `index.js` exports the absolute binary path.
+    const bin = require(name);
+    return isFile(bin) ? bin : null;
+  } catch {
+    return null;
+  }
+}
+
 /// Download (or reuse) the platform binary. Returns its path.
 async function ensureBackendBinary({ log = () => {} } = {}) {
   const asset = assetName();
@@ -177,6 +205,7 @@ function pruneStaleCache() {
 
 module.exports = {
   assetName,
+  packagedBinary,
   ensureBackendBinary,
   localBuildCandidates,
   pruneStaleCache,

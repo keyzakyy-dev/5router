@@ -101,3 +101,7 @@ graphify-out/*
 start-dev-silent.cjs
 debug.log
 .scratch/
+
+# Binaries are staged into npm/<platform>/bin by the release workflow, never committed.
+npm/*/bin/5router-server
+npm/*/bin/5router-server.exe

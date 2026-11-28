@@ -74,18 +74,23 @@ jobs:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
             asset: 5router-server-linux-x64
+            platform_pkg: linux-x64
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
             asset: 5router-server-linux-arm64
+            platform_pkg: linux-arm64
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             asset: 5router-server-darwin-x64
+            platform_pkg: darwin-x64
           - runner: macos-15
             target: aarch64-apple-darwin
             asset: 5router-server-darwin-arm64
+            platform_pkg: darwin-arm64
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
             asset: 5router-server-windows-x64.exe
+            platform_pkg: win32-x64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,38 +120,79 @@ jobs:
         working-directory: rust
         run: cargo build --release --locked -p server --target ${{ matrix.target }}
 
-      - name: Stage asset
+      - name: Stage asset and platform package
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           ASSET: ${{ matrix.asset }}
+          PLATFORM_PKG: ${{ matrix.platform_pkg }}
         run: |
           set -euo pipefail
           exe="server"
           [[ "${{ matrix.target }}" == *windows* ]] && exe="server.exe"
           src="rust/target/${{ matrix.target }}/release/$exe"
           test -f "$src"
+
+          # Release asset (the fallback download path cli/src/cli/backendBinary.js
+          # uses when npm skipped the optional package).
           mkdir -p dist
           cp "$src" "dist/$ASSET"
           [ "${{ matrix.target }}" != *windows* ] && chmod +x "dist/$ASSET"
-          ls -la dist
+
+          # npm platform package: @5router/<platform>, installed by npm itself.
+          case "${{ matrix.target }}" in
+            *windows*) dest="npm/$PLATFORM_PKG/bin/5router-server.exe" ;;
+            *)         dest="npm/$PLATFORM_PKG/bin/5router-server" ;;
+          esac
+          mkdir -p "$(dirname "$dest")"
+          cp "$src" "$dest"
+          [ "${{ matrix.target }}" != *windows* ] && chmod +x "$dest"
+          node -e '
+            const fs=require("fs"),p=process.env.PLATFORM_PKG,ver=process.env.VERSION;
+            const f=`npm/${p}/package.json`, j=JSON.parse(fs.readFileSync(f,"utf8"));
+            j.version=ver; fs.writeFileSync(f, JSON.stringify(j,null,2)+"\n");
+          '
+          ls -la "dist" "npm/$PLATFORM_PKG/bin"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
+          path: |
+            dist/${{ matrix.asset }}
+            npm/${{ matrix.platform_pkg }}
           if-no-files-found: error
 
   release:
-    name: Publish release
+    name: Publish packages and release
     needs: [prepare, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          sparse-checkout: |
+            npm
+            cli
+
+      # Artifacts arrive one directory per matrix job: dist/<asset> plus
+      # npm/<platform>/bin/5router-server. Flatten the assets, keep the packages.
       - uses: actions/download-artifact@v4
         with:
-          path: dist
-          merge-multiple: true
+          path: incoming
+
+      - name: Assemble
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find incoming -type f -path '*/dist/*' -exec cp {} dist/ \;
+          for d in incoming/*/npm/*/; do
+            name="$(basename "$d")"
+            rm -rf "npm/$name"
+            cp -r "$d" "npm/$name"
+          done
+          ls -la dist
+          find npm -maxdepth 2 -name package.json -exec sh -c 'echo "== $1"; node -p "require(\"./$1\").name + \"@\" + require(\"./$1\").version"' _ {} \;
 
       - name: Write SHA256SUMS
         working-directory: dist
@@ -156,8 +202,29 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
 
+      # The platform packages must exist on the registry before `5router` is
+      # published, or npm installs no binary and falls back to the download.
+      - name: Publish @5router/<platform> packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NPM_TOKEN secret is not set — skipping registry publish" >&2
+            exit 0
+          fi
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$HOME/.npmrc"
+          for dir in npm/*/; do
+            echo "publishing $dir"
+            ( cd "$dir" && npm publish --access public )
+          done
+
+          # The main package last: it depends on the platform packages above.
+          echo "publishing 5router"
+          ( cd cli && npm run build && npm publish )
+
       # A re-run of the same tag replaces the assets rather than failing.
-      - name: Publish
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
