@@ -269,6 +269,166 @@ pub fn should_default_claude_tool_type(
         == Some(true)
 }
 
+/// `sanitizeToolId(id)` — keep `[A-Za-z0-9_-]`; `None` when nothing survives.
+fn sanitize_tool_id(id: Option<&str>) -> Option<String> {
+    let raw = id?;
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+/// `TOOL_ID_PATTERN.test(id)` — `^[a-zA-Z0-9_-]+$`.
+fn is_valid_tool_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// `ensureToolCallIds(body)` — mutate `body.messages` in place, return `()`.
+///
+/// The source returns `body`; Rust returns nothing because the caller already
+/// owns it (same contract as `inject_system_prompt`). Four repairs, in source
+/// order, per message:
+///
+/// 1. assistant `tool_calls[i].id` — sanitized when it fails the Anthropic
+///    pattern, else regenerated via [`generate_tool_call_id`];
+/// 2. `tool_calls[i].type` defaults to `"function"` when falsy;
+/// 3. `tool_calls[i].function.arguments` is re-serialized when it is truthy and
+///    not already a string;
+/// 4. `tool_call_id` on `role: "tool"` messages, and `id`/`tool_use_id` on
+///    `tool_use`/`tool_result` content blocks, get the same id repair.
+///
+/// Ordering matters: an id is sanitized *before* the fallback is considered, so
+/// `"a.b"` becomes `"ab"` rather than being replaced wholesale.
+pub fn ensure_tool_call_ids(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (i, msg) in messages.iter_mut().enumerate() {
+        let role = msg
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        if role == "assistant" {
+            if let Some(calls) = msg.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                for (j, tc) in calls.iter_mut().enumerate() {
+                    let current = tc.get("id").and_then(Value::as_str);
+                    let keep = current.is_some_and(is_valid_tool_id);
+                    if !keep {
+                        let name = tc
+                            .get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let next = sanitize_tool_id(current)
+                            .unwrap_or_else(|| generate_tool_call_id(i as i64, j as i64, name));
+                        tc["id"] = Value::String(next);
+                    }
+                    if !tc.get("type").is_some_and(is_truthy) {
+                        tc["type"] = Value::String("function".into());
+                    }
+                    if let Some(args) = tc
+                        .get_mut("function")
+                        .and_then(|f| f.get_mut("arguments"))
+                        .filter(|a| is_truthy(a) && !a.is_string())
+                    {
+                        let rendered = args.to_string();
+                        *args = Value::String(rendered);
+                    }
+                }
+            }
+        }
+
+        if role == "tool" {
+            let current = msg.get("tool_call_id").and_then(Value::as_str);
+            if current.is_some_and(|id| is_truthy(&Value::String(id.to_string())))
+                && !current.is_some_and(is_valid_tool_id)
+            {
+                let next = sanitize_tool_id(current)
+                    .unwrap_or_else(|| generate_tool_call_id(i as i64, 0, ""));
+                msg["tool_call_id"] = Value::String(next);
+            }
+        }
+
+        if let Some(content) = msg.get_mut("content").and_then(Value::as_array_mut) {
+            for (k, block) in content.iter_mut().enumerate() {
+                let btype = block
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if btype == "tool_use" {
+                    let current = block.get("id").and_then(Value::as_str);
+                    if current.is_some_and(|id| !id.is_empty())
+                        && !current.is_some_and(is_valid_tool_id)
+                    {
+                        let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+                        let next = sanitize_tool_id(current)
+                            .unwrap_or_else(|| generate_tool_call_id(i as i64, k as i64, name));
+                        block["id"] = Value::String(next);
+                    }
+                }
+                if btype == "tool_result" {
+                    let current = block.get("tool_use_id").and_then(Value::as_str);
+                    if current.is_some_and(|id| !id.is_empty())
+                        && !current.is_some_and(is_valid_tool_id)
+                    {
+                        let next = sanitize_tool_id(current)
+                            .unwrap_or_else(|| generate_tool_call_id(i as i64, k as i64, ""));
+                        block["tool_use_id"] = Value::String(next);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `fixMissingToolResponses(body)` — insert an empty `role: "tool"` reply after
+/// any assistant message whose tool calls the *next* message does not answer.
+///
+/// Rebuilds `body.messages` rather than splicing, so the source's "push the
+/// original, then the synthesized replies" order is preserved. A message with no
+/// tool-call ids is passed through untouched.
+pub fn fix_missing_tool_responses(body: &mut Value) {
+    let Some(messages) = body.get("messages").and_then(Value::as_array) else {
+        return;
+    };
+    let original = messages.clone();
+    let mut out: Vec<Value> = Vec::with_capacity(original.len());
+    for (i, msg) in original.iter().enumerate() {
+        out.push(msg.clone());
+        let ids = get_tool_call_ids(msg);
+        if ids.is_empty() {
+            continue;
+        }
+        // `nextMsg && !hasToolResults(...)` — a *missing* next message is falsy,
+        // so it short-circuits the whole branch and nothing is inserted.
+        let Some(next) = original.get(i + 1) else {
+            continue;
+        };
+        if has_tool_results(next, &ids) {
+            continue;
+        }
+        for id in ids {
+            out.push(serde_json::json!({
+                "role": "tool",
+                "tool_call_id": id,
+                "content": ""
+            }));
+        }
+    }
+    body["messages"] = Value::Array(out);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,5 +612,180 @@ mod tests {
             &tools,
             &Value::Null
         ));
+    }
+
+    #[test]
+    fn ensure_ids_sanitizes_before_falling_back() {
+        // "a.b" is invalid, sanitizes to "ab" — the fallback is never used.
+        let mut body = json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [{"id": "a.b", "function": {"name": "f"}}]
+            }]
+        });
+        ensure_tool_call_ids(&mut body);
+        assert_eq!(body["messages"][0]["tool_calls"][0]["id"], json!("ab"));
+        assert_eq!(
+            body["messages"][0]["tool_calls"][0]["type"],
+            json!("function")
+        );
+    }
+
+    #[test]
+    fn ensure_ids_regenerates_when_nothing_survives_sanitizing() {
+        let mut body = json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [{"id": "...", "function": {"name": "f"}}]
+            }]
+        });
+        ensure_tool_call_ids(&mut body);
+        assert_eq!(
+            body["messages"][0]["tool_calls"][0]["id"],
+            json!("call_msg0_tc0_f")
+        );
+    }
+
+    #[test]
+    fn ensure_ids_missing_id_uses_position_and_name() {
+        let mut body = json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [{"function": {"name": "lookup"}}]
+            }]
+        });
+        ensure_tool_call_ids(&mut body);
+        assert_eq!(
+            body["messages"][0]["tool_calls"][0]["id"],
+            json!("call_msg0_tc0_lookup")
+        );
+    }
+
+    #[test]
+    fn ensure_ids_serializes_object_arguments_only_when_truthy() {
+        let mut body = json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [
+                    {"id": "ok", "function": {"arguments": {"a": 1}}},
+                    {"id": "ok2", "function": {"arguments": ""}}
+                ]
+            }]
+        });
+        ensure_tool_call_ids(&mut body);
+        assert_eq!(
+            body["messages"][0]["tool_calls"][0]["function"]["arguments"],
+            json!("{\"a\":1}")
+        );
+        // Empty string is falsy, so it is left alone.
+        assert_eq!(
+            body["messages"][0]["tool_calls"][1]["function"]["arguments"],
+            json!("")
+        );
+    }
+
+    #[test]
+    fn ensure_ids_repairs_tool_messages_and_content_blocks() {
+        let mut body = json!({
+            "messages": [
+                {"role": "tool", "tool_call_id": "a b", "content": ""},
+                {"role": "user", "content": [
+                    {"type": "tool_use", "id": "x.y", "name": "n"},
+                    {"type": "tool_result", "tool_use_id": "p q"}
+                ]}
+            ]
+        });
+        ensure_tool_call_ids(&mut body);
+        assert_eq!(body["messages"][0]["tool_call_id"], json!("ab"));
+        assert_eq!(body["messages"][1]["content"][0]["id"], json!("xy"));
+        assert_eq!(
+            body["messages"][1]["content"][1]["tool_use_id"],
+            json!("pq")
+        );
+    }
+
+    #[test]
+    fn ensure_ids_leaves_valid_ids_alone() {
+        let mut body = json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [{"id": "call_abc-1", "type": "custom"}]
+            }]
+        });
+        let before = body.clone();
+        ensure_tool_call_ids(&mut body);
+        assert_eq!(body, before);
+    }
+
+    #[test]
+    fn fix_missing_inserts_one_reply_per_id() {
+        let mut body = json!({
+            "messages": [
+                {"role": "assistant", "tool_calls": [{"id": "a"}, {"id": "b"}]},
+                {"role": "user", "content": "next"}
+            ]
+        });
+        fix_missing_tool_responses(&mut body);
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(
+            msgs[1],
+            json!({"role": "tool", "tool_call_id": "a", "content": ""})
+        );
+        assert_eq!(
+            msgs[2],
+            json!({"role": "tool", "tool_call_id": "b", "content": ""})
+        );
+        assert_eq!(msgs[3]["role"], json!("user"));
+    }
+
+    #[test]
+    fn fix_missing_skips_when_next_message_answers() {
+        let mut body = json!({
+            "messages": [
+                {"role": "assistant", "tool_calls": [{"id": "a"}]},
+                {"role": "tool", "tool_call_id": "a", "content": "done"}
+            ]
+        });
+        fix_missing_tool_responses(&mut body);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn fix_missing_handles_claude_tool_use() {
+        let mut body = json!({
+            "messages": [
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "t1"}]},
+                {"role": "user", "content": "after"}
+            ]
+        });
+        fix_missing_tool_responses(&mut body);
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[1]["tool_call_id"], json!("t1"));
+    }
+
+    #[test]
+    fn fix_missing_passes_through_non_assistant_messages() {
+        let mut body = json!({"messages": [{"role": "user", "content": "hi"}]});
+        fix_missing_tool_responses(&mut body);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn fix_missing_skips_when_there_is_no_next_message() {
+        // `nextMsg && ...` — a missing next message is falsy and short-circuits,
+        // so a trailing assistant message is left unanswered. Locked by the
+        // crosscheck case `assistant-last-message`.
+        let mut body = json!({"messages": [{"role": "assistant", "tool_calls": [{"id": "z"}]}]});
+        fix_missing_tool_responses(&mut body);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn fix_missing_no_messages_is_noop() {
+        let mut body = json!({"model": "x"});
+        fix_missing_tool_responses(&mut body);
+        assert_eq!(body, json!({"model": "x"}));
     }
 }

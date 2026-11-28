@@ -32,7 +32,7 @@ use serde_json::{json, Map, Value};
 
 use js_number_core::js_to_number;
 
-use crate::reset_at_value;
+use crate::{js_truthy, reset_at_value};
 
 /// `centsToUsd(cents)` — `Number((toFiniteNumber(cents, 0) / 100).toFixed(2))`.
 pub fn cents_to_usd(cents: Option<&Value>) -> f64 {
@@ -244,6 +244,87 @@ fn number_value(value: f64) -> Value {
 #[allow(dead_code)]
 fn js_number(value: Option<&Value>) -> f64 {
     value.map(js_to_number).unwrap_or(f64::NAN)
+}
+
+/// The rows the `GetCurrentPeriodUsage` reply alone produces. The source falls
+/// back to `/auth/usage` exactly when this is empty, so the transport calls it
+/// first to decide whether the extra GET is needed.
+pub fn period_quotas(period: crate::Fetched) -> Map<String, Value> {
+    let mut quotas = Map::new();
+    if period.ok {
+        let body = period.json.filter(|v| v.is_object());
+        add_plan_spend_quotas(&mut quotas, body);
+        add_on_demand_quota(&mut quotas, body);
+    }
+    quotas
+}
+
+/// Post-fetch shaping of `getCursorUsage` **after** every call.
+///
+/// | argument | source |
+/// |---|---|
+/// | `period` | the `GetCurrentPeriodUsage` reply |
+/// | `auth_usage` | the `/auth/usage` reply, or `None` when the source skipped it |
+/// | `plan_name` | `GetPlanInfo`'s `planInfo.planName`, or `None` on failure |
+/// | `period_text` | the period body as text, used only by the auth-failure message |
+pub fn cursor_usage_envelope(
+    period: crate::Fetched,
+    auth_usage: Option<crate::Fetched>,
+    plan_name: Option<&Value>,
+    period_text: Option<&str>,
+) -> Value {
+    if period.status == 401 || period.status == 403 {
+        return json!({
+            "plan": "Cursor",
+            "message": "Cursor authentication failed. Reconnect the Cursor provider.",
+        });
+    }
+
+    let mut quotas = period_quotas(period);
+    let period_data = if period.ok {
+        period.json.filter(|v| v.is_object())
+    } else {
+        None
+    };
+
+    if quotas.is_empty() {
+        if let Some(auth) = auth_usage {
+            if auth.ok {
+                add_auth_usage_quotas(&mut quotas, auth.json);
+            } else if !period.ok {
+                let err_text = period_text.unwrap_or("");
+                let suffix = if err_text.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", err_text.chars().take(120).collect::<String>())
+                };
+                return json!({
+                    "plan": "Cursor",
+                    "message": format!(
+                        "Cursor usage API error ({}){}", period.status, suffix
+                    ),
+                });
+            }
+        }
+    }
+
+    if quotas.is_empty() {
+        let message = period_data
+            .and_then(|d| d.get("displayMessage"))
+            .filter(|v| js_truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!("Cursor connected. No quota data returned for this plan."));
+        return json!({ "plan": "Cursor", "message": message });
+    }
+
+    let mut plan = "Cursor".to_string();
+    if let Some(Value::String(name)) = plan_name {
+        let trimmed = crate::trim(name);
+        if !trimmed.is_empty() {
+            plan = format!("Cursor {trimmed}");
+        }
+    }
+    json!({ "plan": plan, "quotas": Value::Object(quotas) })
 }
 
 #[cfg(test)]

@@ -1,0 +1,14 @@
+[package]
+name = "codex-executor-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+regex = { workspace = true }
+config-core = { path = "../config-core" }
+provider-models-core = { path = "../provider-models-core" }
+provider-registry = { path = "../provider-registry" }
+utils-core = { path = "../utils-core" }
+capabilities-core = { path = "../capabilities-core" }
+schema-translator = { path = "../schema-translator" }

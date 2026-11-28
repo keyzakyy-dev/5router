@@ -78,10 +78,10 @@ pub fn build_cline_headers(
     let mut headers: Vec<(String, String)> = vec![
         ("HTTP-Referer".into(), "https://cline.bot".into()),
         ("X-Title".into(), "Cline".into()),
-        ("User-Agent".into(), format!("9Router/{}", env.app_version)),
+        ("User-Agent".into(), format!("5Router/{}", env.app_version)),
         ("X-PLATFORM".into(), env.platform.to_string()),
         ("X-PLATFORM-VERSION".into(), env.node_version.to_string()),
-        ("X-CLIENT-TYPE".into(), "9router".into()),
+        ("X-CLIENT-TYPE".into(), "5router".into()),
         ("X-CLIENT-VERSION".into(), env.app_version.into()),
         ("X-CORE-VERSION".into(), env.app_version.into()),
         ("X-IS-MULTIROOT".into(), "false".into()),
@@ -110,7 +110,7 @@ mod tests {
     use super::*;
 
     const ENV: ClineEnv<'static> = ClineEnv {
-        app_version: "0.5.123",
+        app_version: "1.0.0",
         platform: "linux",
         node_version: "v22.0.0",
     };
@@ -176,7 +176,7 @@ mod tests {
                 "X-IS-MULTIROOT",
             ]
         );
-        assert_eq!(h[2].1, "9Router/0.5.123");
+        assert_eq!(h[2].1, "5Router/1.0.0");
     }
 
     #[test]

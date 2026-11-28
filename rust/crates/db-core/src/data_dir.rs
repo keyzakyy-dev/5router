@@ -23,6 +23,9 @@ pub struct DataDirEnv<'a> {
     pub appdata: Option<&'a str>,
     /// The user's home directory (`os.homedir()`).
     pub home: &'a str,
+    /// The product directory name (`"5router"`). Defaults to the upstream name
+    /// when unset so the parity crosschecks keep their oracle.
+    pub app_name: Option<&'a str>,
 }
 
 /// The source's `warn(...)` calls, returned instead of printed so the caller
@@ -41,19 +44,29 @@ pub struct DataDir {
     pub warning: Option<DataDirWarning>,
 }
 
-const APP_NAME: &str = "9router";
+/// The upstream 9Router name, used when no `app_name` is given.
+const UPSTREAM_APP_NAME: &str = "9router";
+/// 5Router's own data directory. `~/.5router`, distinct from the stock
+/// `~/.9router`, so the two installs never share a database.
+pub const REBRAND_APP_NAME: &str = "5router";
 
-/// `defaultDir()` — `%APPDATA%\9router`, else `<home>\AppData\Roaming\9router`
-/// on Windows; `<home>/.9router` elsewhere.
+fn app_name(env: DataDirEnv<'_>) -> &str {
+    env.app_name.unwrap_or(UPSTREAM_APP_NAME)
+}
+
+/// `defaultDir()` — `%APPDATA%\<app>`, else `<home>\AppData\Roaming\<app>`
+/// on Windows; `<home>/.<app>` elsewhere. `<app>` is `app_name`, or `9router`
+/// when the caller does not name one.
 pub fn default_dir(env: DataDirEnv<'_>) -> String {
+    let name = app_name(env);
     if env.platform == Platform::Windows {
         return match env.appdata {
             // `process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming")`
-            Some(appdata) if !appdata.is_empty() => join(appdata, APP_NAME),
-            _ => join(&join(&join(env.home, "AppData"), "Roaming"), APP_NAME),
+            Some(appdata) if !appdata.is_empty() => join(appdata, name),
+            _ => join(&join(&join(env.home, "AppData"), "Roaming"), name),
         };
     }
-    join(env.home, &format!(".{APP_NAME}"))
+    join(env.home, &format!(".{name}"))
 }
 
 /// `getDataDir()`, minus the `mkdirSync` side effect.
@@ -126,6 +139,7 @@ mod tests {
             platform,
             appdata: None,
             home,
+            app_name: None,
         }
     }
 
@@ -173,6 +187,7 @@ mod tests {
             platform: Platform::Windows,
             appdata: Some("C:/Users/u/AppData/Roaming"),
             home: "C:/Users/u",
+            app_name: None,
         };
         assert_eq!(default_dir(d), "C:/Users/u/AppData/Roaming/9router");
     }
@@ -184,8 +199,29 @@ mod tests {
             platform: Platform::Windows,
             appdata: Some(""),
             home: "C:/Users/u",
+            app_name: None,
         };
         assert_eq!(default_dir(d), "C:/Users/u/AppData/Roaming/9router");
+    }
+
+    #[test]
+    fn rebrand_name_gives_the_5router_dirs() {
+        let d = DataDirEnv {
+            data_dir: None,
+            platform: Platform::Other,
+            appdata: None,
+            home: "/home/u",
+            app_name: Some(REBRAND_APP_NAME),
+        };
+        assert_eq!(default_dir(d), "/home/u/.5router");
+        let w = DataDirEnv {
+            data_dir: None,
+            platform: Platform::Windows,
+            appdata: None,
+            home: "C:/Users/u",
+            app_name: Some(REBRAND_APP_NAME),
+        };
+        assert_eq!(default_dir(w), "C:/Users/u/AppData/Roaming/5router");
     }
 
     #[test]

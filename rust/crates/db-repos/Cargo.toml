@@ -1,0 +1,18 @@
+[package]
+name = "db-repos"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+db-core = { path = "../db-core" }
+db-sqlite = { path = "../db-sqlite" }
+key-access-core = { path = "../key-access-core" }
+
+pricing-core = { path = "../pricing-core" }
+identity = { path = "../identity" }
+uuid = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

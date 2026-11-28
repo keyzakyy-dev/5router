@@ -1,0 +1,10 @@
+[package]
+name = "bedrock-executor-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+base64 = "0.22"
+config-core = { path = "../config-core" }
+aws-core = { path = "../aws-core" }

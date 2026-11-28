@@ -4,7 +4,7 @@
  "playwright": "1.65.1",
  "chromiumRevision": "1255",
  "chromiumVersion": "159.0.8154.6",
- "chromiumExecutable": "/home/keyzakyy/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome",
+ "chromiumExecutable": "~/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome",
  "sharp": "0.35.5",
  "createdAt": "2026-11-25T15:56:27.561Z",
  "states": [

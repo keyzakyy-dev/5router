@@ -1,0 +1,11 @@
+[package]
+name = "selectable-models-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+provider-registry = { path = "../provider-registry" }
+provider-models-core = { path = "../provider-models-core" }
+provider-custom-models-core = { path = "../provider-custom-models-core" }
+utils-core = { path = "../utils-core" }

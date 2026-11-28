@@ -1,9 +1,9 @@
 //! Port of three deterministic exports of `open-sse/utils/cursorChecksum.js`
 //! (ADR-041): `generateHashed64Hex`, `generateSessionId`, `generateCursorChecksum`.
 //!
-//! `buildCursorHeaders` is deliberately **not** ported — it reads the clock, a
-//! random source, the host OS and the host time zone, so it cannot be compared
-//! against a JS oracle without stubbing four things at once.
+//! `buildCursorHeaders` is ported as [`build_cursor_headers`] with the clock,
+//! the random source, the host OS and the time zone injected as arguments
+//! ([`CursorHeaderEnv`]), so it stays comparable against a frozen JS oracle.
 //!
 //! # Input contract
 //!
@@ -129,6 +129,91 @@ fn base64url_no_pad(bytes: &[u8]) -> String {
         i += 3;
     }
     out
+}
+
+/// Host facts `buildCursorHeaders` reads from the process, injected per
+/// ADR-008 rule 5.
+#[derive(Debug, Clone)]
+pub struct CursorHeaderEnv<'a> {
+    /// `process.platform` — `"win32"`, `"darwin"` or anything else (`"linux"`).
+    pub platform: &'a str,
+    /// `process.arch` — only `"arm64"` is special-cased to `aarch64`.
+    pub arch: &'a str,
+    /// `Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"`.
+    pub timezone: &'a str,
+    /// `Date.now()`.
+    pub now_ms: i64,
+    /// Four `crypto.randomUUID()` values, in call order: trace id, config
+    /// version, request id.
+    pub uuids: [String; 3],
+}
+
+/// `buildCursorHeaders(accessToken, machineId, ghostMode)`.
+///
+/// A token prefixed `prefix::` is split and only the tail is sent — the source's
+/// `accessToken.split("::")[1]` handling of Cursor's `session::jwt` credential.
+pub fn build_cursor_headers(
+    access_token: &str,
+    machine_id: Option<&str>,
+    ghost_mode: bool,
+    env: CursorHeaderEnv<'_>,
+) -> Vec<(String, String)> {
+    let clean_token = match access_token.split_once("::") {
+        Some((_, tail)) => tail,
+        None => access_token,
+    };
+    let effective_machine_id = machine_id
+        .map(str::to_string)
+        .unwrap_or_else(|| generate_hashed64_hex(clean_token, "machineId"));
+    let session_id = generate_session_id(clean_token);
+    let client_key = generate_hashed64_hex(clean_token, "");
+    let checksum = generate_cursor_checksum(&effective_machine_id, env.now_ms);
+
+    let os = match env.platform {
+        "win32" => "windows",
+        "darwin" => "macos",
+        _ => "linux",
+    };
+    let arch = if env.arch == "arm64" {
+        "aarch64"
+    } else {
+        "x64"
+    };
+
+    vec![
+        ("authorization".into(), format!("Bearer {clean_token}")),
+        ("connect-accept-encoding".into(), "gzip".into()),
+        ("connect-protocol-version".into(), "1".into()),
+        ("content-type".into(), "application/connect+proto".into()),
+        ("user-agent".into(), "connect-es/1.6.1".into()),
+        ("x-amzn-trace-id".into(), format!("Root={}", env.uuids[0])),
+        ("x-client-key".into(), client_key),
+        ("x-cursor-checksum".into(), checksum),
+        ("x-cursor-client-version".into(), "3.12.17".into()),
+        (
+            "x-cursor-client-commit".into(),
+            "0fb762053c34788bb7760d5673f8a6d4c8589d50".into(),
+        ),
+        ("x-cursor-client-type".into(), "ide".into()),
+        ("x-cursor-client-os".into(), os.into()),
+        ("x-cursor-client-arch".into(), arch.into()),
+        ("x-cursor-client-device-type".into(), "desktop".into()),
+        ("x-cursor-config-version".into(), env.uuids[1].clone()),
+        (
+            "x-cursor-timezone".into(),
+            if env.timezone.is_empty() {
+                "UTC".into()
+            } else {
+                env.timezone.into()
+            },
+        ),
+        (
+            "x-ghost-mode".into(),
+            if ghost_mode { "true" } else { "false" }.into(),
+        ),
+        ("x-request-id".into(), env.uuids[2].clone()),
+        ("x-session-id".into(), session_id),
+    ]
 }
 
 #[cfg(test)]

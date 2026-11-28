@@ -1,0 +1,7 @@
+[package]
+name = "provider-icon-core"
+edition.workspace = true
+version.workspace = true
+
+[dev-dependencies]
+serde_json = { workspace = true }

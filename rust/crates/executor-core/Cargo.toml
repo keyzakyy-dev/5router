@@ -1,0 +1,13 @@
+[package]
+name = "executor-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+regex = { workspace = true }
+provider-registry = { path = "../provider-registry" }
+schema-translator = { path = "../schema-translator" }
+utils-core = { path = "../utils-core" }
+claude-cloak-core = { path = "../claude-cloak-core" }
+js-number-core = { path = "../js-number-core" }

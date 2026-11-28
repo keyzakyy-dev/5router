@@ -63,7 +63,7 @@ pub const GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS_DEFAULT: i64 = 45 * 1000;
 
 pub const DEFAULT_MAX_TOKENS: i64 = 64000;
 pub const DEFAULT_MIN_TOKENS: i64 = 32000;
-pub const TOKEN_SAVER_HEADER: &str = "x-9router-token-saver";
+pub const TOKEN_SAVER_HEADER: &str = "x-5router-token-saver";
 
 pub const CACHE_TTL_USER_INFO_SEC: i64 = 300;
 pub const CACHE_TTL_MODEL_ALIAS_SEC: i64 = 3600;

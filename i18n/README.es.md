@@ -10,8 +10,8 @@
   [![npm](https://img.shields.io/npm/v/9router.svg)](https://www.npmjs.com/package/9router)
   [![Downloads](https://img.shields.io/npm/dm/9router.svg)](https://www.npmjs.com/package/9router)
   [![Docker Pulls](https://img.shields.io/docker/pulls/decolua/9router.svg?logo=docker&label=Docker%20pulls)](https://hub.docker.com/r/decolua/9router)
-  [![GHCR](https://img.shields.io/badge/GHCR-decolua%2F9router-blue?logo=github)](https://github.com/decolua/9router/pkgs/container/9router)
-  [![License](https://img.shields.io/npm/l/9router.svg)](https://github.com/decolua/9router/blob/main/LICENSE)
+  [![GHCR](https://img.shields.io/badge/GHCR-decolua%2F9router-blue?logo=github)](https://github.com/keyzakyy-dev/5router/pkgs/container/9router)
+  [![License](https://img.shields.io/npm/l/9router.svg)](https://github.com/keyzakyy-dev/5router/blob/main/LICENSE)
 
 <a href="https://trendshift.io/repositories/22628" target="_blank"><img src="https://trendshift.io/api/badge/repositories/22628" alt="decolua%2F9router | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 
@@ -213,7 +213,7 @@ URLs por defecto:
 
 </div>
 
-> 🎬 **¿Has hecho un video sobre 9Router?** Envía una [Pull Request](https://github.com/decolua/9router/pulls) añadiendo tu video a esta sección — ¡lo fusionaremos!
+> 🎬 **¿Has hecho un video sobre 9Router?** Envía una [Pull Request](https://github.com/keyzakyy-dev/5router/pulls) añadiendo tu video a esta sección — ¡lo fusionaremos!
 
 ---
 
@@ -1127,7 +1127,7 @@ Model: cc/claude-opus-4-7
 
 ```bash
 # Clona e instala
-git clone https://github.com/decolua/9router.git
+git clone https://github.com/keyzakyy-dev/5router.git
 cd 9router
 npm install
 npm run build
@@ -1159,7 +1159,7 @@ pm2 startup
 Imágenes publicadas (multi-plataforma `linux/amd64` + `linux/arm64`):
 
 - Docker Hub: [`decolua/9router`](https://hub.docker.com/r/decolua/9router)
-- GHCR: [`ghcr.io/decolua/9router`](https://github.com/decolua/9router/pkgs/container/9router)
+- GHCR: [`ghcr.io/decolua/9router`](https://github.com/keyzakyy-dev/5router/pkgs/container/9router)
 
 **Inicio rápido (usa la imagen publicada):**
 
@@ -1177,7 +1177,7 @@ docker run -d \
 **Compilar desde el código fuente (dev):**
 
 ```bash
-git clone https://github.com/decolua/9router.git
+git clone https://github.com/keyzakyy-dev/5router.git
 cd 9router/app
 docker build -t 9router .
 docker run -d --name 9router -p 20128:20128 \
@@ -1397,8 +1397,8 @@ Authorization: Bearer tu-clave-api
 ## 📧 Soporte
 
 - **Sitio web**: [9router.com](https://9router.com)
-- **GitHub**: [github.com/decolua/9router](https://github.com/decolua/9router)
-- **Problemas**: [github.com/decolua/9router/issues](https://github.com/decolua/9router/issues)
+- **GitHub**: [keyzakyy-dev/5router](https://github.com/keyzakyy-dev/5router)
+- **Problemas**: [keyzakyy-dev/5router/issues](https://github.com/keyzakyy-dev/5router/issues)
 
 ---
 
@@ -1406,13 +1406,13 @@ Authorization: Bearer tu-clave-api
 
 ¡Gracias a todos los colaboradores que ayudaron a mejorar 9Router!
 
-[![Contributors](https://contrib.rocks/image?repo=decolua/9router&max=150&columns=15&anon=1&v=20260309)](https://github.com/decolua/9router/graphs/contributors)
+[![Contributors](https://contrib.rocks/image?repo=keyzakyy-dev/5router&max=150&columns=15&anon=1&v=20260309)](https://github.com/keyzakyy-dev/5router/graphs/contributors)
 
 ---
 
 ## 📊 Gráfico de estrellas
 
-[![Star Chart](https://starchart.cc/decolua/9router.svg?variant=adaptive)](https://starchart.cc/decolua/9router)
+[![Star Chart](https://starchart.cc/keyzakyy-dev/5router.svg?variant=adaptive)](https://starchart.cc/keyzakyy-dev/5router)
 
 ## 🔀 Forks
 

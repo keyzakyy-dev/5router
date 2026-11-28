@@ -14,7 +14,7 @@
 //!
 //! | `package.json` | JS result | type |
 //! |---|---|---|
-//! | `{"version":"0.5.123"}` | `"0.5.123"` | string |
+//! | `{"version":"1.0.0"}` | `"1.0.0"` | string |
 //! | `{"version":"abc"}` | `"abc"` | string |
 //! | `{"version":123}` | `123` | **number** |
 //! | `{"version":["1"]}` | `["1"]` | **object** |
@@ -143,8 +143,8 @@ mod tests {
     #[test]
     fn version_string_is_kept_verbatim() {
         assert_eq!(
-            parse_package_version(r#"{"version":"0.5.123"}"#).as_str(),
-            "0.5.123"
+            parse_package_version(r#"{"version":"1.0.0"}"#).as_str(),
+            "1.0.0"
         );
         // Not semver-validated: any non-empty string passes through.
         assert_eq!(
@@ -231,7 +231,7 @@ mod tests {
         // `migrate.js:296`: oldVer comes from SQLite TEXT, newVer keeps its type.
         // The JS results for each case were measured with `node -e`.
         let cases: &[(&str, bool)] = &[
-            (r#"{"version":"0.5.123"}"#, false), // string === string
+            (r#"{"version":"1.0.0"}"#, false), // string === string
             (r#"{"version":"abc"}"#, false),
             (r#"{"version":123}"#, true),   // "123" !== 123
             (r#"{"version":1.5}"#, true),   // "1.5" !== 1.5
@@ -258,6 +258,6 @@ mod tests {
     fn the_real_package_json_parses() {
         let text = include_str!("../../../../package.json");
         let v = parse_package_version(text);
-        assert_eq!(v.as_str(), "0.5.123");
+        assert_eq!(v.as_str(), "1.0.0");
     }
 }

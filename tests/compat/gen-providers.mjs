@@ -1,0 +1,21 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const { PROVIDERS, PROVIDER_MODELS, PROVIDER_OAUTH, PROVIDER_MEDIA } = await import(path.join(REPO,"open-sse/providers/index.js"));
+
+const lit = (v) => JSON.stringify(v);
+let out = "//! Generated from `open-sse/providers/index.js` by `tests/compat/gen-providers.mjs`.\n";
+out += "//! Do not edit by hand — the crosscheck re-derives every row from the JS build.\n\n";
+out += "pub const PROVIDERS: &[(&str, &str)] = &[\n";
+for (const [id, v] of Object.entries(PROVIDERS)) out += `    (${lit(id)}, ${lit(lit(v))}),\n`;
+out += "];\n\n";
+out += "pub const PROVIDER_MODELS: &[(&str, &str)] = &[\n";
+for (const [id, v] of Object.entries(PROVIDER_MODELS)) out += `    (${lit(id)}, ${lit(lit(v))}),\n`;
+out += "];\n\n";
+out += "pub const PROVIDER_OAUTH: &[(&str, &str)] = &[\n";
+for (const [id, v] of Object.entries(PROVIDER_OAUTH)) out += `    (${lit(id)}, ${lit(lit(v))}),\n`;
+out += "];\n\n";
+out += "pub const PROVIDER_MEDIA: &[(&str, &str)] = &[\n";
+for (const [id, v] of Object.entries(PROVIDER_MEDIA)) out += `    (${lit(id)}, ${lit(lit(v))}),\n`;
+out += "];\n";
+process.stdout.write(out);

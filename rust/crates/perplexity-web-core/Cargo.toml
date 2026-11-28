@@ -1,0 +1,8 @@
+[package]
+name = "perplexity-web-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+js-number-core = { path = "../js-number-core" }

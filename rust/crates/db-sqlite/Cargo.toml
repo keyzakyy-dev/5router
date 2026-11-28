@@ -1,0 +1,13 @@
+[package]
+name = "db-sqlite"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+db-core = { path = "../db-core" }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

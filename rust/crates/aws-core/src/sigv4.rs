@@ -152,6 +152,18 @@ fn split_url(url: &str) -> Result<(String, String, bool), String> {
 }
 
 /// `signAwsRequest` with the intermediates exposed.
+/// `20150830T123600Z` and `20150830` from a millisecond clock — the two stamps
+/// `signAwsRequest` takes, formatted UTC.
+pub fn amz_dates(now_ms: i64) -> (String, String) {
+    let secs = now_ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (year, month, day) = js_date_core::civil_from_days(days);
+    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let stamp = format!("{year:04}{month:02}{day:02}");
+    (format!("{stamp}T{hour:02}{minute:02}{second:02}Z"), stamp)
+}
+
 pub fn sign_aws_request(req: &SignRequest) -> Result<SignedRequest, String> {
     if req.credentials.access_key_id.is_empty() || req.credentials.secret_access_key.is_empty() {
         return Err("AWS SigV4 requires both accessKeyId and secretAccessKey".into());

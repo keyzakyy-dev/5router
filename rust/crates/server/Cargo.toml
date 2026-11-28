@@ -1,0 +1,87 @@
+[package]
+name = "server"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+auth-core = { path = "../auth-core" }
+identity = { path = "../identity" }
+rand = "0.8"
+db-core = { path = "../db-core" }
+db-sqlite = { path = "../db-sqlite" }
+db-repos = { path = "../db-repos" }
+pricing-core = { path = "../pricing-core" }
+key-access-core = { path = "../key-access-core" }
+bcrypt = "0.15"
+serde_json = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+tokio = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+http = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+executor-core = { path = "../executor-core" }
+executor-runtime = { path = "../executor-runtime" }
+translator-dispatch = { path = "../translator-dispatch" }
+translator-openai-core = { path = "../translator-openai-core" }
+sse-to-json-core = { path = "../sse-to-json-core" }
+opencode-fingerprint-core = { path = "../opencode-fingerprint-core" }
+sse-framing-core = { path = "../sse-framing-core" }
+capabilities-core = { path = "../capabilities-core" }
+combo-core = { path = "../combo-core" }
+codex-executor-core = { path = "../codex-executor-core" }
+kiro-executor-core = { path = "../kiro-executor-core" }
+cursor-checksum-core = { path = "../cursor-checksum-core" }
+cursor-models-core = { path = "../cursor-models-core" }
+proxy-pool-selection-core = { path = "../proxy-pool-selection-core" }
+error-core = { path = "../error-core" }
+url-shape-core = { path = "../url-shape-core" }
+config-core = { path = "../config-core" }
+schema-translator = { path = "../schema-translator" }
+rtk-filters-core = { path = "../rtk-filters-core" }
+rtk-system-inject-core = { path = "../rtk-system-inject-core" }
+provider-models-core = { path = "../provider-models-core" }
+provider-registry = { path = "../provider-registry" }
+formats-core = { path = "../formats-core" }
+utils-core = { path = "../utils-core" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "stream", "http2", "charset"] }
+futures-core = "0.3"
+futures-util = "0.3"
+async-stream = "0.3"
+usage-repo = { path = "../usage-repo" }
+usage-core = { path = "../usage-core" }
+sha1 = "0.10"
+flate2 = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+jsonwebtoken = "9"
+ring = "0.17"
+base64 = "0.22"
+oauth-core = { path = "../oauth-core" }
+token-refresh-core = { path = "../token-refresh-core" }
+ssrf-guard-core = { path = "../ssrf-guard-core" }
+js-date-core = { path = "../js-date-core" }
+js-number-core = { path = "../js-number-core" }
+usage-report-core = { path = "../usage-report-core" }
+aws-core = { path = "../aws-core" }
+bedrock-executor-core = { path = "../bedrock-executor-core" }
+vertex-executor-core = { path = "../vertex-executor-core" }
+grok-quota-frame-core = { path = "../grok-quota-frame-core" }
+perplexity-web-core = { path = "../perplexity-web-core" }
+deepseek-web-core = { path = "../deepseek-web-core" }
+browser-cdp-core = { path = "../browser-cdp-core" }
+web-executors-core = { path = "../web-executors-core" }
+uc-web-core = { path = "../uc-web-core" }
+usage-models-core = { path = "../usage-models-core" }
+x25519-dalek = { workspace = true }
+aes-gcm = { workspace = true }
+percent-encoding = "2.3.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[features]
+# Integration tests build the lib without `cfg(test)`, so the token-endpoint
+# override needs a real (never-default) feature to exist there too.
+test-hooks = []

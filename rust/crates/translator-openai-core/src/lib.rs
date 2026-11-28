@@ -19,5 +19,7 @@ pub mod kiro_to_claude;
 pub mod ollama;
 pub mod openai_responses;
 pub mod openai_to_antigravity;
+pub mod openai_to_claude;
 pub mod openai_to_kiro;
+pub mod responses_request;
 pub mod vertex;

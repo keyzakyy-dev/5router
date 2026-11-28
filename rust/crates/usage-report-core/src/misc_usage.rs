@@ -353,6 +353,168 @@ pub fn synthetic_usage_envelope(
 }
 
 /// `Number(x) || 0`.
+/// Post-fetch shaping of `getVercelAiGatewayUsage`.
+pub fn vercel_ai_gateway_usage_envelope(
+    has_key: bool,
+    ok: bool,
+    status: i64,
+    text: Option<&str>,
+    json: Option<&Value>,
+) -> Value {
+    if !has_key {
+        return json!({ "message": "Vercel AI Gateway API key not available." });
+    }
+    if status == 401 || status == 403 {
+        return json!({ "message": "Vercel AI Gateway API key invalid or expired." });
+    }
+    if !ok {
+        let err_text = text.unwrap_or("");
+        let suffix = if err_text.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", err_text.chars().take(200).collect::<String>())
+        };
+        return json!({
+            "message": format!("Vercel AI Gateway credits API error ({status}){suffix}"),
+        });
+    }
+    let Some(data) = json.filter(|v| v.is_object()) else {
+        return json!({ "message": "Vercel AI Gateway error: credits response was not JSON" });
+    };
+    let balance = js_or_zero(data.get("balance"));
+    let total_used = js_or_zero(data.get("total_used"));
+    const MONTHLY_CREDIT: f64 = 5.0;
+    let remaining_percentage = (balance / MONTHLY_CREDIT) * 100.0;
+    if balance <= 0.0 && total_used <= 0.0 {
+        return json!({
+            "plan": "Pay-as-you-go",
+            "message": "Vercel AI Gateway connected. No credit allocation found (BYOK or unfunded account).",
+            "quotas": {},
+        });
+    }
+
+    let mut used_row = Map::new();
+    used_row.insert("used".into(), number_value(total_used));
+    used_row.insert("total".into(), json!(0));
+    used_row.insert("remaining".into(), json!(0));
+    used_row.insert("remainingPercentage".into(), json!(100));
+    used_row.insert("unlimited".into(), json!(true));
+
+    let mut remaining_row = Map::new();
+    remaining_row.insert("used".into(), number_value(balance));
+    remaining_row.insert("total".into(), json!(5));
+    remaining_row.insert("remaining".into(), number_value(balance));
+    remaining_row.insert(
+        "remainingPercentage".into(),
+        number_value(remaining_percentage),
+    );
+    remaining_row.insert("unlimited".into(), json!(false));
+
+    let mut quotas = Map::new();
+    quotas.insert("Used (USD)".into(), Value::Object(used_row));
+    quotas.insert("Remaining (USD)".into(), Value::Object(remaining_row));
+    json!({ "plan": "Pay-as-you-go", "quotas": Value::Object(quotas) })
+}
+
+/// Post-fetch shaping of `getQoderUsage`.
+pub fn qoder_usage_envelope(has_token: bool, ok: bool, status: i64, json: Option<&Value>) -> Value {
+    if !has_token {
+        return json!({ "message": "Qoder usage unavailable: no access token" });
+    }
+    if !ok {
+        return json!({ "message": format!("Qoder connected. Usage fetch returned {status}.") });
+    }
+    let Some(body) = json.filter(|v| !v.is_null()) else {
+        return json!({ "message": "Qoder connected. Usage response was not JSON." });
+    };
+
+    const NO_RESET_SENTINEL_MS: f64 = 253_402_214_400_000.0;
+    let expires_raw = js_to_number(body.get("expiresAt").unwrap_or(&Value::Null));
+    let expires_at_ms = if expires_raw.is_finite() && expires_raw > 0.0 {
+        Some(expires_raw)
+    } else {
+        None
+    };
+    let never_expires = expires_at_ms == Some(NO_RESET_SENTINEL_MS);
+    let reset_at = match expires_at_ms {
+        Some(ms) if !never_expires => js_date_core::iso_from_millis(ms)
+            .map(Value::String)
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+
+    let bucket = |obj: Option<&Value>, unit_default: &str| -> Value {
+        let get = |key: &str| {
+            obj.and_then(|o| o.get(key))
+                .map(js_to_number)
+                .filter(|n| n.is_finite())
+                .unwrap_or(0.0)
+        };
+        let unit = obj
+            .and_then(|o| o.get("unit"))
+            .filter(|v| crate::js_truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!(unit_default));
+        let mut row = Map::new();
+        row.insert("total".into(), number_value(get("total")));
+        row.insert("used".into(), number_value(get("used")));
+        row.insert("remaining".into(), number_value(get("remaining")));
+        row.insert("unit".into(), unit);
+        row.insert("resetAt".into(), reset_at.clone());
+        row.insert("neverExpires".into(), json!(never_expires));
+        Value::Object(row)
+    };
+
+    let mut quotas = Map::new();
+    quotas.insert("user".into(), bucket(body.get("userQuota"), "credits"));
+    quotas.insert(
+        "organization".into(),
+        bucket(body.get("orgResourcePackage"), "credits"),
+    );
+
+    let add_on = body.get("addOnQuota");
+    let add_on_total = js_or_zero(add_on.and_then(|o| o.get("total")));
+    if add_on_total > 0.0 {
+        let get = |key: &str| {
+            add_on
+                .and_then(|o| o.get(key))
+                .map(js_to_number)
+                .filter(|n| n.is_finite())
+                .unwrap_or(0.0)
+        };
+        let mut row = Map::new();
+        row.insert("total".into(), number_value(add_on_total));
+        row.insert("used".into(), number_value(get("used")));
+        row.insert("remaining".into(), number_value(get("remaining")));
+        row.insert(
+            "unit".into(),
+            add_on
+                .and_then(|o| o.get("unit"))
+                .filter(|v| crate::js_truthy(v))
+                .cloned()
+                .unwrap_or_else(|| json!("credits")),
+        );
+        row.insert("resetAt".into(), Value::Null);
+        row.insert("neverExpires".into(), json!(false));
+        row.insert(
+            "detailUrl".into(),
+            add_on
+                .and_then(|o| o.get("detailUrl"))
+                .filter(|v| crate::js_truthy(v))
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
+        quotas.insert("addOn".into(), Value::Object(row));
+    }
+
+    json!({
+        "quotas": Value::Object(quotas),
+        "totalUsagePercentage": number_value(js_or_zero(body.get("totalUsagePercentage"))),
+        "isQuotaExceeded": crate::js_truthy(body.get("isQuotaExceeded").unwrap_or(&Value::Null)),
+        "expiresAt": expires_at_ms.map(number_value).unwrap_or(Value::Null),
+    })
+}
+
 fn js_or_zero(value: Option<&Value>) -> f64 {
     let number = js_to_number(value.unwrap_or(&Value::Null));
     if number == 0.0 || number.is_nan() {

@@ -1,0 +1,14 @@
+[package]
+name = "sse-to-json-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+formats-core = { path = "../formats-core" }
+provider-registry = { path = "../provider-registry" }
+schema-translator = { path = "../schema-translator" }
+claude-message-core = { path = "../claude-message-core" }
+translator-openai-core = { path = "../translator-openai-core" }
+opencode-fingerprint-core = { path = "../opencode-fingerprint-core" }

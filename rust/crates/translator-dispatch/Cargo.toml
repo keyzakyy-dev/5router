@@ -1,0 +1,19 @@
+[package]
+name = "translator-dispatch"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+formats-core = { path = "../formats-core" }
+schema-translator = { path = "../schema-translator" }
+capabilities-core = { path = "../capabilities-core" }
+translator-openai-core = { path = "../translator-openai-core" }
+tool-call-core = { path = "../tool-call-core" }
+claude-cloak-core = { path = "../claude-cloak-core" }
+opencode-fingerprint-core = { path = "../opencode-fingerprint-core" }
+sse-framing-core = { path = "../sse-framing-core" }
+utils-core = { path = "../utils-core" }
+provider-registry = { path = "../provider-registry" }
+error-core = { path = "../error-core" }

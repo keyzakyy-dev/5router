@@ -31,6 +31,8 @@ fn main() {
         "constants".into(),
         json!({
             "providerKey": PI_PROVIDER_KEY,
+            "legacyProviderKey": PI_LEGACY_PROVIDER_KEY,
+            "providerKeys": PI_PROVIDER_KEYS,
             "contextWindows": PI_CONTEXT_WINDOWS,
             "maxTokens": PI_MAX_TOKENS,
             "thinkingLevels": PI_THINKING_LEVELS,
@@ -339,12 +341,12 @@ fn main() {
         json!(null),
         json!({}),
         json!({ "providers": {} }),
-        json!({ "providers": { "9router": {} } }),
-        json!({ "providers": { "9router": { "models": [] } } }),
-        json!({ "providers": { "9router": { "models": "x" } } }),
+        json!({ "providers": { "5router": {} } }),
+        json!({ "providers": { "5router": { "models": [] } } }),
+        json!({ "providers": { "5router": { "models": "x" } } }),
         json!({ "providers": { "other": { "models": ["a"] } } }),
-        json!({ "providers": { "9router": { "models": ["plain/string-entry"] } } }),
-        json!({ "providers": { "9router": { "models": [
+        json!({ "providers": { "5router": { "models": ["plain/string-entry"] } } }),
+        json!({ "providers": { "5router": { "models": [
             "plain/string-entry",
             {
                 "id": "oc/vision-thinker",
@@ -355,13 +357,13 @@ fn main() {
                 "thinkingLevelMap": { "minimal": null }
             }
         ] } } }),
-        json!({ "providers": { "9router": { "models": [
+        json!({ "providers": { "5router": { "models": [
             { "id": "m1" },
             { "contextWindow": 1 },
             { "id": "m2", "contextWindow": -5, "maxTokens": "32000", "reasoning": true, "input": ["image"], "thinkingLevelMap": { "xhigh": "xhigh" } },
             { "id": "m3", "thinkingLevelMap": {} }
         ] } } }),
-        json!({ "providers": { "9router": { "models": [ { "id": "m", "thinkingLevelMap": [1] } ] } } }),
+        json!({ "providers": { "5router": { "models": [ { "id": "m", "thinkingLevelMap": [1] } ] } } }),
     ];
     let rows: Vec<Value> = cfgs
         .iter()

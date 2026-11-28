@@ -1,0 +1,12 @@
+[package]
+name = "web-executors-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+js-number-core = { path = "../js-number-core" }
+js-date-core = { path = "../js-date-core" }
+utils-core = { path = "../utils-core" }
+base64 = "0.22"
+rand = "0.8"

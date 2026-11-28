@@ -1,0 +1,17 @@
+[package]
+name = "usage-repo"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+chrono    = { workspace = true }
+regex     = { workspace = true }
+
+db-core      = { path = "../db-core" }
+db-sqlite    = { path = "../db-sqlite" }
+db-repos     = { path = "../db-repos" }
+pricing-core = { path = "../pricing-core" }
+
+[dev-dependencies]
+tempfile = { workspace = true }

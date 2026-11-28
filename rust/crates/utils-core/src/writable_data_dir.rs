@@ -1,7 +1,7 @@
 //! Port of `open-sse/utils/writableDataDir.js`.
 //!
 //! Resolves a directory the process can actually write into: `DATA_DIR`, then
-//! `~/.9router`, then `<tmp>/9router`, and `cwd` as the last resort. Some
+//! `~/.5router`, then `<tmp>/5router`, and `cwd` as the last resort. Some
 //! installs point `DATA_DIR` at a root-owned path (e.g. `/var/lib`) that the
 //! server cannot write browser profiles or runtime installs into.
 //!
@@ -34,11 +34,14 @@ pub fn candidates(data_dir: Option<&str>, home: Option<&Path>, tmp: Option<&Path
     if let Some(data_dir) = data_dir.filter(|value| !value.is_empty()) {
         out.push(PathBuf::from(data_dir));
     }
+    // Rebrand divergence, matching `db_core::data_dir::REBRAND_APP_NAME`: this
+    // is where browser profiles and runtime installs land, so it must be the
+    // rebrand's own `~/.5router`, never the stock `~/.9router`.
     if let Some(home) = home {
-        out.push(home.join(".9router"));
+        out.push(home.join(".5router"));
     }
     if let Some(tmp) = tmp {
-        out.push(tmp.join("9router"));
+        out.push(tmp.join("5router"));
     }
     out
 }
@@ -54,7 +57,7 @@ fn is_writable_directory(path: &Path) -> bool {
         return false;
     }
     let probe = path.join(format!(
-        ".9router-write-probe-{}-{}",
+        ".5router-write-probe-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -137,8 +140,8 @@ mod tests {
         assert_eq!(
             list,
             vec![
-                PathBuf::from("/home/u/.9router"),
-                PathBuf::from("/tmp/9router")
+                PathBuf::from("/home/u/.5router"),
+                PathBuf::from("/tmp/5router")
             ]
         );
 
@@ -149,11 +152,11 @@ mod tests {
     #[test]
     fn a_non_empty_data_dir_comes_first() {
         let list = candidates(
-            Some("/var/lib/9router"),
+            Some("/var/lib/5router"),
             Some(Path::new("/home/u")),
             Some(Path::new("/tmp")),
         );
-        assert_eq!(list[0], PathBuf::from("/var/lib/9router"));
+        assert_eq!(list[0], PathBuf::from("/var/lib/5router"));
         assert_eq!(list.len(), 3);
     }
 
@@ -204,7 +207,7 @@ mod tests {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with(".9router-write-probe-")
+                    .starts_with(".5router-write-probe-")
             })
             .collect();
         assert!(leftovers.is_empty(), "probe file removed");

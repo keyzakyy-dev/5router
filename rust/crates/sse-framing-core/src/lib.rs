@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 
 /// `SSE_DONE` (`open-sse/utils/sseConstants.js`), duplicated here rather than
 /// pulling `utils-core` in for one string (ADR-046).
-pub(crate) const SSE_DONE: &str = "data: [DONE]\n\n";
+pub const SSE_DONE: &str = "data: [DONE]\n\n";
 
 /// `cleanUsagePayload(payload)` — drops a `usage: null` key and a
 /// `usage.perf_metrics: null` key, recursing into `response`.
@@ -372,5 +372,81 @@ mod tests {
                 format_incomplete_openai_responses_stream_failure(1)
             )
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// sse.js — the two frame builders
+// ---------------------------------------------------------------------------
+
+/// `sseChunk(data)` — `"data: <json>\n\n"`.
+pub fn sse_chunk(data: &Value) -> String {
+    format!("data: {}\n\n", js_number_core::js_json_stringify(data))
+}
+
+/// `chatChunkSse({id, created, model, delta, finishReason})`.
+///
+/// Key order is the contract: `id, object, created, model, choices`, and the
+/// choice is `{index, delta, finish_reason}`.
+pub fn chat_chunk_sse(
+    id: &Value,
+    created: &Value,
+    model: &Value,
+    delta: &Value,
+    finish_reason: Option<&Value>,
+) -> String {
+    let mut frame = serde_json::Map::new();
+    frame.insert("id".into(), id.clone());
+    frame.insert(
+        "object".into(),
+        Value::String("chat.completion.chunk".into()),
+    );
+    frame.insert("created".into(), created.clone());
+    frame.insert("model".into(), model.clone());
+    frame.insert(
+        "choices".into(),
+        Value::Array(vec![serde_json::json!({
+            "index": 0,
+            "delta": delta,
+            "finish_reason": finish_reason.cloned().unwrap_or(Value::Null),
+        })]),
+    );
+    sse_chunk(&Value::Object(frame))
+}
+
+#[cfg(test)]
+mod sse_builder_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sse_chunk_wraps_json_with_js_number_text() {
+        assert_eq!(
+            sse_chunk(&json!({"a": 1.0, "b": -0.0})),
+            "data: {\"a\":1,\"b\":0}\n\n"
+        );
+    }
+
+    #[test]
+    fn chat_chunk_key_order_is_the_contract() {
+        let frame = chat_chunk_sse(
+            &json!("c1"),
+            &json!(1700000000),
+            &json!("m"),
+            &json!({"content": "hi"}),
+            Some(&json!("stop")),
+        );
+        assert_eq!(
+            frame,
+            "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\
+             \"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\
+             \"finish_reason\":\"stop\"}]}\n\n"
+        );
+    }
+
+    #[test]
+    fn a_null_finish_reason_is_written_not_omitted() {
+        let frame = chat_chunk_sse(&json!("c"), &json!(1), &json!("m"), &json!({}), None);
+        assert!(frame.contains("\"finish_reason\":null"), "{frame}");
     }
 }

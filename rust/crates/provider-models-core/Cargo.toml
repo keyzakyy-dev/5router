@@ -1,0 +1,11 @@
+[package]
+name = "provider-models-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+provider-registry = { path = "../provider-registry" }
+model-schema-core = { path = "../model-schema-core" }
+model-helpers-core = { path = "../model-helpers-core" }
+js-number-core = { path = "../js-number-core" }

@@ -30,7 +30,7 @@ use serde_json::{json, Map, Value};
 
 use usage_models_core::to_finite_number;
 
-use crate::{js_round, js_truthy, number_value, reset_at_value, trim};
+use crate::{js_round, js_truthy, number_value, reset_at_value, trim, Fetched};
 
 const PLAN_NAMES: [(&str, &str); 9] = [
     ("individual-go", "Go"),
@@ -165,12 +165,6 @@ pub fn window_quota(win: Option<&Value>) -> Option<Value> {
 
 /// One upstream response as the envelope sees it. `json: None` is
 /// `response.json().catch(() => ({}))`.
-pub struct Fetched<'a> {
-    pub ok: bool,
-    pub status: i64,
-    pub json: Option<&'a Value>,
-}
-
 fn at<'a>(value: Option<&'a Value>, path: &[&str]) -> Option<&'a Value> {
     let mut current = value?;
     for key in path {

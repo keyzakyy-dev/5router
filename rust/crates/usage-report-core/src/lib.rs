@@ -303,6 +303,17 @@ fn is_js_whitespace(c: char) -> bool {
         | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
+/// One upstream reply reduced to what the post-fetch envelopes read.
+///
+/// Shared by every handler envelope so the transport layer can hand over a
+/// status/body pair without inventing a crate-private type per provider.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Fetched<'a> {
+    pub ok: bool,
+    pub status: i64,
+    pub json: Option<&'a Value>,
+}
+
 pub(crate) fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -576,9 +587,276 @@ pub fn antigravity_model_quota(
     Value::Object(out)
 }
 
+/// `getAntigravityModelFamily(model)` — "claude_gpt", "gemini_argon", or
+/// "gemini". The `provider/` prefix and any trailing `(...)` tier note are
+/// stripped first, exactly as the source does.
+pub fn antigravity_model_family(model: &str) -> Option<&'static str> {
+    let clean = model
+        .rsplit_once('/')
+        .map(|(_, m)| m)
+        .unwrap_or(model)
+        .to_lowercase();
+    if clean.starts_with("claude-") || clean.starts_with("gpt-") || clean == "claude" {
+        return Some("claude_gpt");
+    }
+    if (clean.starts_with("gemini-") && clean.contains("argon")) || clean == "gemini_argon" {
+        return Some("gemini_argon");
+    }
+    if (clean.starts_with("gemini-") && !clean.contains("image")) || clean == "gemini" {
+        return Some("gemini");
+    }
+    None
+}
+
+/// `getAntigravityModelQuota(quotas, model)`.
+///
+/// Looks at the direct entry, a handful of tier aliases, then the shared family
+/// buckets. **Any** exhausted bucket (0 % with a future, or absent, `resetAt`)
+/// marks the whole model exhausted, reporting the **latest** reset so a second
+/// bucket cannot unblock it early. Otherwise the most constrained bucket wins.
+///
+/// Returns `None` for "no opinion" — the caller then does not skip the account.
+pub fn get_antigravity_model_quota(quotas: Option<&Value>, model: Option<&str>) -> Option<Value> {
+    let quotas = quotas?.as_object()?;
+    let model = model.filter(|m| !m.is_empty())?;
+    let clean = model.rsplit_once('/').map(|(_, m)| m).unwrap_or(model);
+    // `.replace(/\([^()]+\)\s*$/, "").trim()` — a trailing parenthesised note.
+    let clean = strip_trailing_paren_note(clean).trim().to_string();
+
+    let mut candidates: Vec<&Value> = Vec::new();
+    if let Some(v) = quotas.get(&clean) {
+        candidates.push(v);
+    }
+    // Direct tier aliases: `<model>-high` / `-medium`, with the Claude pair
+    // preferring `-medium` then `-high` and the Gemini ones only `-high` /
+    // `-medium`. Written as the source's ladder so a new tier is a one-line add.
+    for (base, variants) in [
+        ("gemini-4-carbon", &["gemini-4-carbon-high"][..]),
+        ("gemini-4-argon", &["gemini-4-argon-high"][..]),
+        ("gemini-4-neon", &["gemini-4-neon-high"][..]),
+        ("gemini-4-hydrogen", &["gemini-4-hydrogen-high"][..]),
+        (
+            "claude-sonnet-5-5",
+            &["claude-sonnet-5-5-medium", "claude-sonnet-5-5-high"][..],
+        ),
+        (
+            "claude-opus-5-5",
+            &["claude-opus-5-5-medium", "claude-opus-5-5-high"][..],
+        ),
+        ("gemini-3.8-flash", &["gemini-3.8-flash-medium"][..]),
+        ("gemini-3.7-flash", &["gemini-3.7-flash-medium"][..]),
+        ("gemini-3.6-flash", &["gemini-3.6-flash-medium"][..]),
+    ] {
+        if clean != base {
+            continue;
+        }
+        for key in variants {
+            if let Some(v) = quotas.get(*key) {
+                if js_truthy(v) {
+                    candidates.push(v);
+                    break;
+                }
+            }
+        }
+    }
+
+    match antigravity_model_family(&clean) {
+        Some("claude_gpt") => {
+            if let Some(v) = quotas.get("claude_gpt_session") {
+                candidates.push(v);
+            }
+            if let Some(v) = quotas.get("claude_gpt_weekly") {
+                candidates.push(v);
+            }
+        }
+        Some("gemini_argon") => {
+            let session = quotas.get("gemini_argon_session");
+            let weekly = quotas.get("gemini_argon_weekly");
+            if let Some(v) = session {
+                candidates.push(v);
+            }
+            if let Some(v) = weekly {
+                candidates.push(v);
+            }
+            if session.is_none() && weekly.is_none() {
+                if let Some(v) = quotas.get("gemini_session") {
+                    candidates.push(v);
+                }
+                if let Some(v) = quotas.get("gemini_weekly") {
+                    candidates.push(v);
+                }
+            }
+        }
+        Some("gemini") => {
+            if let Some(v) = quotas.get("gemini_session") {
+                candidates.push(v);
+            }
+            if let Some(v) = quotas.get("gemini_weekly") {
+                candidates.push(v);
+            }
+        }
+        _ => {}
+    }
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let now_ms = now_millis();
+    let mut exhausted: Vec<(i64, &Value)> = Vec::new();
+    for c in &candidates {
+        let Some(obj) = c.as_object() else { continue };
+        let pct = obj.get("remainingPercentage").and_then(Value::as_f64);
+        if !pct.is_some_and(|p| p <= 0.0) {
+            continue;
+        }
+        let reset_ms = match obj.get("resetAt").filter(|v| js_truthy(v)) {
+            Some(reset) => js_date_value_to_millis(reset)
+                .map(|m| m as i64)
+                .unwrap_or(0),
+            None => 0,
+        };
+        if reset_ms > now_ms || reset_ms == 0 {
+            exhausted.push((reset_ms, c));
+        }
+    }
+
+    if !exhausted.is_empty() {
+        // Latest reset wins (`sort((a,b)=>b.resetMs-a.resetMs)[0]`).
+        exhausted.sort_by_key(|(ms, _)| -(*ms));
+        let primary = exhausted[0].1;
+        let mut out = Map::new();
+        out.insert(
+            "used".into(),
+            primary.get("used").cloned().unwrap_or(json!(1000)),
+        );
+        out.insert(
+            "total".into(),
+            primary.get("total").cloned().unwrap_or(json!(1000)),
+        );
+        out.insert("remainingPercentage".into(), json!(0));
+        // The source spreads the bucket (`{...c}`) and drops `resetAt` only when
+        // it was absent; `resetMs: 0` is added for the no-reset case.
+        if let Some(reset) = primary.get("resetAt").filter(|v| js_truthy(v)) {
+            out.insert("resetAt".into(), reset.clone());
+        }
+        let display = primary
+            .get("displayName")
+            .filter(|v| js_truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!(clean));
+        out.insert("displayName".into(), display);
+        return Some(Value::Object(out));
+    }
+
+    // `valid.sort((a,b) => a.remainingPercentage - b.remainingPercentage)`.
+    let mut valid: Vec<&Value> = candidates
+        .iter()
+        .copied()
+        .filter(|c| c.get("remainingPercentage").is_some_and(|v| v.is_number()))
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+    valid.sort_by(|a, b| {
+        let pa = a
+            .get("remainingPercentage")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let pb = b
+            .get("remainingPercentage")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        pa.partial_cmp(&pb).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Some(valid[0].clone())
+}
+
+/// `.replace(/[()]+\s*$/, "").trim()` restricted to the source's regex: a
+/// trailing `(...)` group and the whitespace after it.
+fn strip_trailing_paren_note(s: &str) -> String {
+    let trimmed = s.trim_end();
+    if !trimmed.ends_with(')') {
+        return s.to_string();
+    }
+    let Some(open) = trimmed.rfind('(') else {
+        return s.to_string();
+    };
+    // The group must not contain another pair (`[^()]+`).
+    if trimmed[open..].contains('(') && trimmed[open + 1..].contains('(') {
+        return s.to_string();
+    }
+    s[..open].to_string()
+}
+
+/// `Date.now()` as milliseconds.
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `getAntigravityModelQuota` — pinned from `tests/compat/usage-report-crosscheck.mjs`
+    /// (20 quota + 12 family cases against the live
+    /// `src/sse/services/antigravityQuota.js`).
+    #[test]
+    fn the_antigravity_family_strips_prefix_and_notes() {
+        assert_eq!(
+            antigravity_model_family("claude-opus-5-5"),
+            Some("claude_gpt")
+        );
+        assert_eq!(
+            antigravity_model_family("antigravity/gpt-5"),
+            Some("claude_gpt")
+        );
+        assert_eq!(
+            antigravity_model_family("gemini-4-argon"),
+            Some("gemini_argon")
+        );
+        assert_eq!(antigravity_model_family("gemini-4-carbon"), Some("gemini"));
+        assert_eq!(antigravity_model_family("gemini-image-1"), None);
+        assert_eq!(antigravity_model_family("foo"), None);
+    }
+
+    #[test]
+    fn an_exhausted_bucket_wins_and_reports_the_latest_reset() {
+        let quotas = json!({
+            "claude_gpt_session": { "remainingPercentage": 0, "resetAt": "2999-01-01T00:00:00.000Z" },
+            "claude_gpt_weekly": { "remainingPercentage": 0, "resetAt": "2998-01-01T00:00:00.000Z" }
+        });
+        let out = get_antigravity_model_quota(Some(&quotas), Some("claude-x")).unwrap();
+        assert_eq!(out["remainingPercentage"], json!(0));
+        // The later reset, so an earlier bucket cannot unblock the model early.
+        assert_eq!(out["resetAt"], json!("2999-01-01T00:00:00.000Z"));
+    }
+
+    #[test]
+    fn the_most_constrained_bucket_wins_when_none_is_exhausted() {
+        let quotas = json!({
+            "claude_gpt_session": { "remainingPercentage": 80 },
+            "claude_gpt_weekly": { "remainingPercentage": 15 }
+        });
+        let out = get_antigravity_model_quota(Some(&quotas), Some("claude-x")).unwrap();
+        assert_eq!(out["remainingPercentage"], json!(15));
+    }
+
+    #[test]
+    fn no_quota_reading_means_no_opinion() {
+        assert_eq!(get_antigravity_model_quota(None, Some("gemini-x")), None);
+        assert_eq!(
+            get_antigravity_model_quota(Some(&json!({})), Some("gemini-x")),
+            None
+        );
+        assert_eq!(
+            get_antigravity_model_quota(Some(&json!({ "x": 1 })), None),
+            None
+        );
+    }
 
     /// Every expected value below came from the live source via
     /// `tests/compat/usage-report-crosscheck.mjs`.

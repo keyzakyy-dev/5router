@@ -132,6 +132,12 @@ fn main() {
     // case's env, the same way it probes the live JS module.
     let configured = var("DD_DATA_DIR");
     let writable = var("DD_WRITABLE").as_deref() != Some("0");
+    // The crosscheck reproduces upstream `getDataDir()` (no name given); the
+    // product name stays upstream unless the probe asks for 5Router.
+    let app_name = match var("DD_APP_NAME").as_deref() {
+        Some("5router") => Some(db_core::data_dir::REBRAND_APP_NAME),
+        _ => None,
+    };
     out.insert(
         "dataDir".into(),
         match resolve_data_dir(
@@ -140,6 +146,7 @@ fn main() {
                 platform,
                 appdata: appdata.as_deref(),
                 home: &home,
+                app_name,
             },
             writable,
         ) {

@@ -30,6 +30,12 @@ apa pun nilai `HOSTNAME`; image Docker aman karena memakai standalone.
    di Dockerfile).
 2. `PORT` default `20128` — tidak berubah.
 
+   > **Diperbarui (2026-11-28).** Default port proyek rebrand kini **`60606`**
+   > (`server::config::DEFAULT_PORT`), supaya dapat berjalan berdampingan dengan
+   > 9Router asli di `20128`. `PORT` tetap menang bila diset. Launcher
+   > (`cli/cli.js`) memakai `60606` dan `DATA_DIR` terpisah (`~/.5router`);
+   > `~/.9router-rebrand` disalin sekali oleh launcher (sumber tidak dihapus).
+
    > **Konflik yang belum ditutup.** `MIGRATION_PLAN.md` Fase 3 menulis default
    > `127.0.0.1` bila `HOSTNAME` tidak diset; instruksi Tahap 0.5 menulis default
    > `0.0.0.0`. ADR ini mengikuti instruksi terakhir (`0.0.0.0`) karena juga sama
@@ -56,6 +62,10 @@ tanpa JWT / dengan `X-Forwarded-For: 127.0.0.1` / dengan `x-9r-real-ip` palsu �
 bind adalah lapisan pertama dan tidak boleh digantikan oleh guard.
 
 ---
+
+
+**Diperbarui ADR-115 (Fase 3):** default bind server Rust adalah `127.0.0.1`;
+`0.0.0.0` hanya bila `HOSTNAME` diset eksplisit. Lihat ADR-115 untuk alasannya.
 
 ## ADR-002 — Tanpa SSRF guard di jalur chat (dipertahankan)
 
@@ -2739,7 +2749,7 @@ keduanya ada di `open-sse/rtk/index.js` (`compressMessages`).
    yang sama untuk baris yang sudah dipecah.
 
 **Jebakan build.** Dua upaya `python3 - <<EOF` dijalankan dari
-`/home/keyzakyy/Documents/Rustrouter` alih-alih `rust/`, sehingga berkas tidak
+root repo alih-alih `rust/`, sehingga berkas tidak
 berubah tanpa pesan jelas; kedua kali build tetap memakai kode lama sampai
 diedit dari direktori yang benar. Tidak ada kerusakan, tetapi itu alasan
 `autodetect.rs` sempat gagal dikompilasi dua putaran.
@@ -6322,3 +6332,3050 @@ disentuh. `proxyAwareFetch`/`fetchWithTimeout`, header builder, dan pembacaan
 **Kandidat berikutnya.** Modul usage yang belum diaudit penuh (`kiro`,
 `antigravity`, `gemini`, `iflow`, `qwen`) — audit per modul dulu seperti
 ADR-108.
+
+## ADR-110 — `tool-call-core`: dua ekspor mutasi diport setelah kontraknya ada
+
+**Konteks.** ADR-043 menunda `ensureToolCallIds` dan `fixMissingToolResponses`
+karena keduanya memutasi `body` lalu mengembalikannya; alasan yang sama membuat
+ADR-012 menunda `createErrorResult`. Sejak itu kontraknya sudah dipakai berulang:
+`rtk-system-inject-core::inject_system_prompt(&mut Value, …)` (ADR-049) dan
+`rea_allow::strip_system_prompt_segments` (ADR-050) memutasi `&mut Value` dan
+mengembalikan hasil skalar. Untuk fungsi yang hanya memutasi satu argumen dan
+tidak mengembalikannya, pola itu terbukti cukup.
+
+**Keputusan.** Keduanya diport dengan bentuk yang sama — `&mut Value` masuk,
+`()` keluar. Pemanggil sudah memiliki `body`, jadi mengembalikannya hanya
+menyalin kepemilikan tanpa menambah informasi.
+
+| JS | Rust |
+|---|---|
+| `ensureToolCallIds(body)` | `ensure_tool_call_ids(&mut Value)` |
+| `fixMissingToolResponses(body)` | `fix_missing_tool_responses(&mut Value)` |
+
+`sanitizeToolId` dan `TOOL_ID_PATTERN` menjadi privat (`sanitize_tool_id`,
+`is_valid_tool_id`): keduanya bukan ekspor JS.
+
+**Perilaku yang dikunci oracle, bukan disimpulkan.**
+
+1. **Sanitasi mendahului fallback.** `"a.b"` menjadi `"ab"`, bukan
+   `call_msg0_tc0_f`. Hanya id yang tidak menyisakan satu karakter pun yang
+   dijatuhkan ke `generateToolCallId`.
+2. **`arguments` hanya di-serialize bila truthy dan bukan string.** `""` falsy →
+   dibiarkan; objek → `JSON.stringify`.
+3. **`type` default memakai truthiness, bukan keberadaan.** `type: 0` / `null` /
+   `""` / `false` semuanya diganti `"function"`.
+4. **`fixMissingToolResponses` tidak membalas pesan terakhir.** Syarat sumbernya
+   `nextMsg && !hasToolResults(nextMsg, ids)`; pesan berikutnya yang **tidak ada**
+   falsy, jadi cabangnya berhenti dan tidak ada `role: "tool"` yang disintesis.
+   Ini satu-satunya bug yang ditemukan crosscheck: implementasi pertama memberi
+   `is_some_and(...)` sehingga pesan asisten terakhir mendapat balasan palsu.
+   Test Rust-nya sempat mengunci perilaku yang salah; keduanya dibalik setelah
+   kasus `assistant-last-message` gagal terhadap oracle.
+5. **Rekonstruksi, bukan splice.** `fixMissingToolResponses` membangun array baru
+   ("push pesan, lalu balasan sintetis"), jadi urutan dan identitas objek sama
+   dengan sumber.
+
+**Bukti.** `tests/compat/tool-call-crosscheck.mjs` ditambah 16 kasus
+(`ensureToolCallIds` 10, `fixMissingToolResponses` 6) yang membandingkan **body
+hasil mutasi** terhadap `structuredClone` milik JS. Scope guard diperbarui:
+`pub fn` di crate sekarang **8**, bukan 6, dan komentarnya tidak lagi menyatakan
+kedua fungsi absen. Sebelumnya crosscheck ini 88 assertion; sekarang 104.
+
+Gate aktual: `cargo test -p tool-call-core` 18→19 hijau;
+`cargo test --workspace` **1.215 passed / 0 failed** (dari 1.203, +12);
+`cargo fmt --check` bersih; `cargo clippy --workspace --all-targets -D warnings`
+bersih; `tool-call-crosscheck.mjs` PASS 0 failing;
+`rtk-system-inject-crosscheck.mjs` PASS (60 bodies + 30 REA + 5 wrapper).
+
+**Batas parity.** `i64` untuk indeks (sama seperti ADR-043); reproduksi memakai
+`i as i64` dari `enumerate`, jadi hanya indeks non-negatif yang terjangkau —
+sama dengan call site produksi. `body.messages` yang bukan array adalah no-op di
+kedua sisi.
+
+**Modul yang diperiksa dan ternyata sudah selesai** (dikoreksi di MAP, bukan
+diport ulang): `utils-core::tag_blocks` (ADR-010 D-1), `claude_cli_version`,
+`request_logger` bagian murni (ADR-010 D-9), `key-access-core` keempat ekspor, dan
+`schema-translator`/`rtk-system-inject-core::rea_allow` untuk `systemPrompt.js`
+(ADR-050).
+
+**Masih di luar batch ini, dengan alasan.** `config-core` `providerModels.js` /
+`providers.js` / `selectableModels.js` — ADR-009 memindahkannya ke Fase 4 karena
+mengimpor registry 152 berkas. `concerns/prefetch.js` — `fetchImageAsBase64`
+adalah I/O, ADR-053 menaruhnya di Fase 5. Empat fungsi `error.js` yang tersisa —
+ADR-012, butuh `Response`, stream writer, dan `response.text()`.
+
+## ADR-111 — `pricing-core`: tabel harga digenerate, dua jalur resolusi (JSON vs angka)
+
+**Konteks.** `open-sse/providers/pricing.js` (526 baris) adalah sumber angka biaya
+untuk `usageRepo.calculateCost`. `src/lib/db/repos/pricingRepo.js` menumpuk
+kebijakan pengguna (`kv` scope `pricing`) di atas konstanta modul. Tanpa port,
+laporan pemakaian Rust akan menghitung biaya $0.
+
+**Keputusan.**
+
+1. **Tabel digenerate, bukan diketik tangan.** `tests/compat/gen-pricing.mjs`
+   membaca modul JS hidup dan menulis `pricing-core/src/tables.rs` (114 model,
+   ~110 baris override provider, 53 pola glob). Satu digit salah ketik di angka
+   biaya tidak akan terlihat di review diff tetapi mengubah tagihan.
+2. **Dua jalur, bukan satu.** `get_pricing_for_model` mengembalikan struct bertipe
+   untuk aritmetika biaya; `get_pricing_json` mengembalikan objek JSON dengan
+   **urutan kunci sumber** (baris membawa teks JSON persisnya). Struct tidak bisa
+   mempertahankan urutan kunci, dan `JSON.stringify` di JS mempertahankannya;
+   cabang API `/api/pricing` dan crosscheck membandingkan bentuk itu.
+3. `matchPattern` → regex `regex` crate ber-anchor `^..$` dengan `(?i)`, escaping
+   set karakter source dipertahankan. Tidak ada lookaround, jadi `regex` cukup (R6).
+4. `calculateCostFromTokens` mempertahankan semantik `a || b || 0` (nilai `0` jatuh
+   ke alias kedua) dan pengurangan subset cache dari `prompt_tokens`.
+
+**Bukti.** `tests/compat/pricing-crosscheck.mjs`: `getDefaultPricing` penuh,
+174 kombinasi provider×model, 11 kasus `matchPattern`, 35 kombinasi
+`calculateCostFromTokens`, 8 `formatCost` — **semua cocok**. `cargo test -p
+pricing-core` 12 hijau.
+
+**Batas.** `MIGRATION_PLAN` tidak menyebut `pricing.js` sebagai unit; ini masuk
+Fase 2 karena `usageRepo` (Fase 6) membutuhkannya dan ia murni.
+
+## ADR-112 — `db-sqlite`: satu driver `rusqlite`, transaksi tidak bersarang
+
+**Konteks.** `driver.js` memilih empat driver per runtime (bun → better-sqlite3 →
+node:sqlite → sql.js). Semua repos (`repos/*`) ditulis terhadap satu permukaan
+adapter: `run/get/all/exec/transaction/checkpoint/close`. Rust cukup satu jalur.
+
+**Keputusan.**
+
+1. **`rusqlite` fitur `bundled`.** SQLite dikompilasi masuk; binary tidak
+   bergantung pada libsqlite3 sistem. Ini satu-satunya driver; `sqlx`/FFI ditolak
+   sesuai keputusan prompt.
+2. **Permukaan adapter identik.** `Database::{run,get,all,exec,transaction,checkpoint,close}`
+   + `with_attached` untuk `backupDbLite`. `run` mengembalikan jumlah baris berubah
+   (dipakai `deleteApiKey`/`deleteCombo` untuk `changes > 0`).
+3. **`Row` = `Map<String, Value>` berurutan.** `better-sqlite3` mengembalikan objek
+   berkunci nama kolom; urutan kolom datang dari SQLite dan `exportDb()`/`.dump`
+   bergantung padanya. `serde_json` sudah `preserve_order`.
+4. **PRAGMA identik** (`PRAGMA_SQL` dari `db-core::schema`, byte-per-byte).
+   `journal_mode=WAL` membutuhkan berkas nyata — DB `:memory:` melaporkan `memory`,
+   diuji dengan berkas sementara.
+5. **Strip NUL di batas bind** (`sanitize_param`), satu aturan untuk semua kolom
+   (R16), sama seperti `withNullByteSafeParams`.
+6. **Transaksi tidak boleh bersarang**: `Mutex` dipegang selama closure; nesting
+   akan deadlock, jadi ditolak dengan pesan jelas. Sumber tidak pernah bersarang.
+7. **`timestamp_slug`** (waktu lokal `YYYYMMDD-HHMMSS`) ada di crate ini karena
+   `db-core` murni tanpa jam; hanya backup/migrasi memakainya.
+
+**Bukti.** `cargo test -p db-sqlite` 21 hijau (roundtrip, urutan kolom, NUL, null,
+commit/rollback, pesan error SQLite, exec multi-statement, hitung perubahan, WAL,
+timestamp, penolakan nested).
+
+**Penyimpangan.** `_migratedAdapters` (WeakSet untuk hot-reload) tidak diport —
+adapter dibuat sekali; `run_migration_once` idempoten. `DbError(String)` membawa
+pesan SQLite mentah agar `Err` bisa dibandingkan dengan `err.message` JS (R9).
+
+## ADR-113 — Database layer: migrasi, backup, impor legacy dengan guard jumlah baris
+
+**Konteks.** `migrate.js` (297 baris) + `backup.js` (75) + `migrations/001-initial.js`.
+Urutan boot dan guard data-loss adalah kontrak, bukan detail.
+
+**Keputusan.**
+
+1. **Urutan boot dipertahankan persis**: deteksi fresh **sebelum** `_meta` dicap →
+   prune backup → bootstrap `_meta` → backup pra-skema bila perlu (gagal = warning,
+   lanjut) → migrasi berversi (tiap migrasi satu transaksi, cap `schemaVersion`) →
+   sinkronisasi aditif → cap `backupSchemaVersion` → impor legacy sekali.
+2. **`importWithAssertion` literal.** Baris yang gagal dicatat dengan alasan, jumlah
+   baris dibaca ulang, ketidakcocokan → `MigrationOutcome::Aborted` (bukan `Err`),
+   transaksi rollback, `db.json` dipertahankan, marker `.migrated-from-json` **tidak**
+   ditulis sehingga boot berikutnya mencoba lagi.
+3. **`ALTER TABLE` aditif** membuang `PRIMARY KEY`/`UNIQUE` (aturan SQLite), gagal =
+   warning + lanjut. Spasi interior yang ditinggalkan `replace` JS dipertahankan
+   (`"TEXT  NOT NULL"`), karena itu teks `sqlite_master` yang akan muncul di dump.
+4. **Backup lite**: `ATTACH ... AS bak`, `CREATE TABLE bak.<t>` + `INSERT ... SELECT *`,
+   kecuali `requestDetails`; `KEEP_BACKUPS=3` prune-by-mtime.
+5. `MigrationEnv` membawa semua jalur + `app_version` + jam, supaya migrasi murni
+   deterministik dan test tidak menyentuh `~/.9router`.
+
+**Bukti.** `db-sqlite` 21 test mencakup: fresh membuat semua tabel, kolom aditif
+ditambahkan ke tabel lama, impor legacy menulis baris + marker, impor yang
+melanggar batas UNIQUE **abort** dan rollback (combos=0, marker absen), marker
+mencegah impor kedua, backup lite membuang `requestDetails`, prune menyisakan 3.
+
+**Penyimpangan.** Tidak ada. Jalur impor memakai `INSERT OR REPLACE` seperti sumber,
+jadi kegagalan yang tertangkap adalah assertion jumlah, bukan throw per baris —
+diuji secara eksplisit.
+
+## ADR-114 — `auth-core`: guard sebagai fungsi keputusan murni + JWT + lockout
+
+**Konteks.** Keamanan transisi adalah prioritas tertinggi. `dashboardGuard.proxy`
+adalah middleware Next yang membaca header, DB (`requireLogin`, API key) dan
+mengembalikan next/401/403/redirect. Ia harus 1:1 atau lebih ketat.
+
+**Keputusan.**
+
+1. **`decide()` murni.** Seluruh logika guard menjadi satu fungsi yang menerima
+   path, header (lowercase), IP peer dari socket, cookie, token peer, token CLI,
+   settings, dan validator API key. Middleware axum hanya mengekstrak dan memanggil.
+   Dengan begitu matriks keamanan diuji tanpa server berjalan.
+2. **Tiga kunci anti-spoof dipertahankan**: peer dari TCP socket (bukan header);
+   `x-9r-real-ip` dipercaya hanya bila `x-9r-peer-token` == token proses;
+   `x-9r-via-proxy:1` memaksa `isLocalRequest=false`.
+3. **Urutan guard sama**: LOCAL_ONLY → ALWAYS_PROTECTED → public LLM API →
+   deny-by-default `/api/*` → dashboard → root redirect.
+4. **JWT** `jsonwebtoken` HS256, `exp = iat + 24h`, `authenticated:true`, klaim lain
+   round-trip. Cookie `auth_token` HttpOnly/SameSite=lax; `Secure` bila
+   `AUTH_COOKIE_SECURE` atau `x-forwarded-proto: https`.
+5. **Lockout** progresif 5→(30s,2m,10m,30m) dengan window 1 jam; IP diambil dari
+   header peer-token / socket, **bukan** XFF yang bisa diputar klien.
+
+**Bukti.** `cargo test -p auth-core` 27 hijau, termasuk **lima hasil terukur Node**
+dari `MIGRATION_PLAN` §Fase 3 (A–E): spoof XFF, peer LAN, XFF loopback dari LAN,
+loopback tanpa auth, dan kontrol positif CLI token → Next. Plus JWT roundtrip/kunci
+salah/kedaluwarsa, header `alg:HS256`, dan lockout eskalasi.
+
+**Penyimpangan (lebih aman, didokumentasikan).**
+* Cabang `NODE_ENV==="development"` yang mempercayai header `Host` sebagai loopback
+  **dihapus**: Rust tidak punya mode dev semacam itu; ini tidak pernah memperluas akses.
+* `requireLogin===false` tetap dihormati persis seperti sumber (itu setelan pengguna).
+* `getClientIp` mengembalikan `"unknown"` saat tak ada bukti peer — satu bucket,
+  sama seperti sumber di luar custom-server.
+
+## ADR-115 — Front door Rust: bind default loopback, guard sebelum route
+
+**Konteks.** Prompt mengunci default bind `127.0.0.1` selama transisi. `cli/cli.js`
+JS memakai `DEFAULT_HOST="0.0.0.0"`, dan diukur bahwa `next start` mengabaikan
+`HOSTNAME=127.0.0.1` (mendengarkan `*:PORT`).
+
+**Keputusan.**
+
+1. **Default `127.0.0.1`.** `HOSTNAME` yang diset eksplisit dihormati (termasuk
+   `0.0.0.0`/`::`, dengan peringatan "network-exposed" di stderr). `HOSTNAME` tak
+   valid = error keras, bukan fallback diam (fallback diam adalah cara sebuah box
+   terbuka tanpa disadari). ADR-001 diperbarui untuk menyelaraskan.
+2. **Guard di seluruh app** (`from_fn_with_state` sebelum router). Route yang belum
+   diport tidak ada di router → tidak bisa dijangkau; tidak ada proxy ke Next.
+   `/api/*` tak dikenal → 401 (deny-by-default) sebelum 404.
+3. **Peer dari `ConnectInfo<SocketAddr>`**, sumber `axum::serve`; header forwarding
+   hanya jadi IP efektif bila socket peer loopback (sama seperti `custom-server.js`).
+4. **Shutdown**: checkpoint WAL + tutup DB (`gracefulClose`), agar tidak ada
+   `-wal`/`-shm` tertinggal.
+5. Dependensi runtime ditambahkan bertahap: `tokio`/`axum`/`tower-http`/`reqwest`
+   (rustls-native-roots) saat Fase 3 membutuhkannya, bukan di muka.
+
+**Bukti.** `cargo test -p server` 27 hijau; smoke-run binary pada `PORT=20199`:
+`GET /api/health` → 200, `GET /api/init` → `Initialized`, `POST
+/api/auth/reset-password` dengan `X-Forwarded-For: 8.8.8.8` → **403**. Default bind
+diuji: `HOSTNAME` unset/kosong → `127.0.0.1`, `0.0.0.0` → network-exposed.
+
+## ADR-116 — Route Fase 3: health, init, locale, settings/require-login, auth
+
+**Konteks.** Fase 3 meminta "route baca-saja" dan `/api/auth/*` beserta kontrak
+status/body/header yang sama. Rewrite `next.config.mjs` (`/v1/*` dll.) menjadi route
+di path root Rust — tidak ada hop kedua.
+
+**Keputusan.**
+
+1. `/api/health`: `{ok:true}` + CORS `*`; `OPTIONS` → 204 dengan CORS.
+2. `/api/init`: teks `Initialized`, `content-type: text/plain;charset=UTF-8`.
+3. `/api/locale`: `normalizeLocale` diturunkan dari daftar `LOCALES` (bukan rantai
+   if); `zh` dilipat ke `zh-CN`, lokasi tak dikenal → `en`. `isSupportedLocale("zh")`
+   tetap **false** seperti sumber.
+4. `/api/settings/require-login`: default aman `{requireLogin:true}` saat DB gagal.
+5. `/api/auth/login`: lockout, gerbang tunnel/tailscale, dan **guard password default
+   remote** dipertahankan; login sukses menulis cookie `auth_token`.
+   `/api/auth/logout` menghapus `auth_token` + 3 cookie OIDC.
+   `/api/auth/status` membaca sesi JWT dan mode SSO.
+6. Middleware guard yang sudah ada menangani otorisasi route — handler tidak
+   mengulang cek yang sama.
+
+**Bukti.** `cargo test -p server` 27 hijau; `cargo test -p db-repos` 91 hijau
+(diakses handler settings/auth). Smoke-run binary di atas.
+
+**Belum (fase berikut).** `POST /api/auth/reset-password`, OIDC/SAML start/callback,
+dan route `/api/v1/*` (Fase 5/6/7).
+
+## ADR-117 — `provider-registry`: tabel provider digenerate dari builder JS
+
+**Konteks.** `open-sse/providers/index.js` membangun `PROVIDERS` (106 transport),
+`PROVIDER_MODELS` (129 alias), `PROVIDER_OAUTH` (26), `PROVIDER_MEDIA` (96) dari
+152 berkas registry. Executor membaca tabel ini; tanpa port, dispatch provider
+tidak mungkin.
+
+**Keputusan.**
+
+1. **Tabel digenerate sebagai teks JSON persis**, satu entri per provider.
+   Objeknya lebar dan longgar (headers, quirks, auth, regions, usage), jadi struct
+   bertipe memberi sedikit manfaat tetapi membuat parity jadi per-field. JSON
+   utuh: urutan kunci terjaga dan crosscheck membandingkan **seluruh entri**.
+2. Generator `tests/compat/gen-providers.mjs` membaca build JS hidup dan menulis
+   `tables.rs` (371 baris). Menambah provider = jalankan generator, bukan merge
+   konflik di literal 8k baris.
+3. Crate ini **data + lookup murni**; eksekusi HTTP ada di `executor-core`
+   (ADR-119/120). Tidak ada dependensi selain `serde_json`.
+
+**Bukti.** `tests/compat/providers-crosscheck.mjs`: 106+129+26+96 entri, urutan
+kunci + isi, **semua cocok**. `cargo test -p provider-registry` 5 hijau.
+
+**Temuan (pre-existing, bukan regresi migrasi).**
+`tests/__baseline__/verify-providers.mjs` gagal 1 field (`qwencloud.transports`
+— registry kini mengirim `auth.anthropicVersion: true` + `thinkingFormat:
+"claude-adaptive"`, baseline JSON ter-commit belum). Terbukti **sudah ada di
+HEAD** (`git show HEAD:tests/__baseline__/providers-baseline.json` tidak punya
+field itu), jadi baseline-nya basi terhadap registry. Rust mengikuti registry
+(live = oracle), bukan baseline. Baseline tidak diubah di sini.
+
+## ADR-118 — `translator-dispatch`: `register()` menjadi tabel statis
+
+**Konteks.** `open-sse/translator/index.js` mendaftarkan 13 translator request dan
+10 response lewat efek samping import ke `Map`, dengan hack lazy-init untuk
+siklus import. `translateRequest` menjalankan urutan mutasi yang load-bearing:
+deteksi role → strip tipe konten → `normalizeThinkingConfig` → `ensureToolCallIds`
+→ `fixMissingToolResponses` (kecuali target Kiro) → capture thinking/session →
+rute langsung atau pivot OpenAI → `applyThinking` (kecuali Kiro) →
+`filterToOpenAIFormat` untuk target OpenAI → `prepareClaudeRequest` +
+`ensureTrailingUserTurn` untuk target Claude → cloaking tool Claude OAuth.
+
+**Keputusan.**
+
+1. **Registry = `match`**, bukan `Map` yang diisi runtime. Pasangan yang tidak ada
+   di `match` tidak ada; tidak ada bahaya urutan init atau register ganda.
+2. Rute langsung (`claude:kiro`) tetap kelas satu dan dilewati sebelum pivot,
+   karena double-hop OpenAI kehilangan thinking block/tool id/`is_error`.
+3. `translateResponse` mempertahankan aturan yang sama, termasuk jalur passthrough
+   format-sama dengan `ensureStreamToolCallIds` (#4992) dan `_openaiIntermediate`.
+4. `initState` dimodelkan sebagai [`StreamState`] bertipe; field khusus
+   openai-responses disimpan di `extra` karena hanya dibaca translator itu.
+5. Fungsi format (`filterToOpenAIFormat`, `prepareClaudeRequest`,
+   `applyThinking`, `captureThinking`) dipindah/diperluas di `capabilities-core`
+   (ADR-119), bukan diduplikasi.
+
+**Bukti.** `cargo test -p translator-dispatch` hijau untuk helper murni
+(`stripContentTypes`, `detectClientLastRole`, `needsTranslation`, `initState`).
+
+**Status.** Kerangka dispatch + tabel pasangan selesai. Adaptor pemanggilan
+translator yang bercontext (Kiro/Vertex/Gemini butuh `state`/`context` yang
+mereka bangun) **ditunda ke Fase 5/6**, karena signature-nya butuh state streaming
+yang belum ada dan bukan bagian Fase 4. Tidak diklaim selesai.
+
+## ADR-119 — `executor-core` & `capabilities-core`: request builder + normaliser format
+
+**Konteks.** `open-sse/executors/default.js` (build URL/header/transform) dan
+helper format (`capabilities.js`, `thinkingLevels.js`, `thinkingUnified.js`,
+`formats/openai.js`, `prepareClaudeRequest`) adalah lapisan yang menyiapkan
+request sebelum dikirim. Semuanya murni kecuali `randomUUID`/jam.
+
+**Keputusan.**
+* `executor-core` memport `transformRequest`/`buildUrl`/`buildHeaders` sebagai
+  fungsi murni; injeksi waktu/acak lewat parameter (`RequestIds`,
+  `timezone_offset_seconds`, `session_id`) supaya deterministik dan bisa diuji.
+  `Bearer undefined` untuk descriptor combined tanpa token **dipertahankan**
+  (quirk sumber). URL di-parse dengan ekstraktor host/path/protocol kecil, bukan
+  crate URL baru.
+* `capabilities-core` memport tabel capability + `getThinkingLevels`,
+  `applyThinking`, `filterToOpenAIFormat`, `prepareClaudeRequest`,
+  `ensureTrailingUserTurn`, `normalizeThinkingConfig`; memakai/memperluas helper
+  `schema-translator::thinking_unified` yang sudah ada alih-alih menduplikasi.
+* Nama header mempertahankan casing sumber (`serde_json::Map`, bukan
+  `HeaderMap` yang lowercase).
+
+**Bukti.** Dijalankan oleh subagent pada crate masing-masing; status akhir ada di
+laporan fase. Lihat ADR-117 untuk provider-registry.
+
+## ADR-120 — Route batch: `/api/combos` + `/api/keys` CRUD, dengan bukti kontrak
+
+**Konteks.** Gap-scan memilih batch ini: repo (`combos.rs`, `api_keys.rs`), `key-access-core`
+dan `AppState` sudah ada; yang kurang hanya modul route + pendaftaran + test kontrak.
+
+**Keputusan.**
+1. Handler memakai repo yang sudah ada; nama combo divalidasi `/^[a-zA-Z0-9_.-]+$/`
+   persis, pesan error byte-identik (`Name is required`, `Combo name already exists`,
+   `Combo not found`, `Key not found`, `Key deleted successfully`).
+2. `POST /api/keys` **hanya** mengembalikan `{key,name,id,machineId}` dan `machineId`
+   selalu dari server (`AppState::machine_id`), tidak pernah dari body.
+3. `PUT /api/keys/:id` hanya menerima `isActive`/`access`; `access` lewat
+   `validate_key_access_input` yang gagal-tertutup.
+4. `resetComboRotation` (state rotasi in-memory JS) **ditunda** sampai runtime routing
+   diport; tidak ada perilaku antrian yang berubah.
+
+**Bukti.** `server` 4 test kontrak (siklus penuh combos+keys, 404, penolakan tanpa auth)
+dan `tests/compat/crud-crosscheck.mjs` yang membandingkan status/body/urutan kunci dengan
+route JS (18 pemeriksaan) — semua cocok.
+
+## ADR-121 — `exportDb`/`importDb`: barrel DB yang hilang
+
+**Konteks.** Gap-scan menemukan `src/lib/db/index.js`'s `exportDb`/`importDb` belum punya
+padanan Rust — satu-satunya lubang nyata di Fase 2. Dipakai `/api/settings/database`.
+
+**Keputusan.**
+1. `export_db` membangun objek dengan urutan kunci literal sumber
+   (`settings, providerConnections, …, pricing`) dan mengelompokkan `kv` per `scope`.
+2. `import_db` menghapus semua tabel dalam satu transaksi, lalu memulihkan. `access`
+   API key divalidasi **sebelum** commit, jadi backup rusak ditolak dan tabel tetap utuh.
+3. Bug pada port sendiri ditemukan lewat test: query hanya memilih `key, value` padahal
+   pengelompokan memakai `scope`; proyeksi diperbaiki (`SELECT scope, key, value`).
+
+**Bukti.** `db-repos` 97 test (17 baru untuk export/import): round-trip penuh, wipe,
+payload non-objek ditolak, `access` rusak menggagalkan seluruh impor, key tanpa `access`
+kembali unrestricted.
+
+## ADR-122 — `ssrf-guard-core`: port kontrol keamanan SSRF (prioritas tertinggi)
+
+**Konteks.** `src/shared/utils/ssrfGuard.js` adalah kontrol keamanan, bukan utilitas:
+tiga lapis melindungi fetch server-side dari target internal/metadata.
+
+**Keputusan.**
+1. Port ketiga lapis logika validasi: literal host check, resolusi DNS (resolver
+   diinjeksi agar deterministik), dan kerangka redirect manual.
+2. IPv6 **di-parse menjadi 8 grup 16-bit** lalu diperiksa secara numerik — bukan dicocokkan
+   sebagai teks — karena `"::ffff:127.0.0.1"` dan `"::ffff:7f00:1"` adalah alamat yang sama.
+   Ini menutup kelas bypass yang pernah nyata di sumber.
+3. Titik trailing (`"localhost."`) dinormalisasi sebelum semua perbandingan.
+4. Rentang IPv4 yang dilarang dipertahankan persis: 0/8, 10/8, 100.64/10 (CGNAT), 127/8,
+   169.254/16 (metadata cloud), 172.16/12, 192.168/16.
+
+**Bukti.** `ssrf-guard-core` 5 test + `tests/compat/ssrf-guard-crosscheck.mjs`: 41 URL
+dibandingkan dengan `assertPublicUrl` JS hidup — termasuk semua bentuk IPv6 (mapped, NAT64,
+IPv4-compatible), trailing dot, `.internal`/`.local`, dan host publik yang harus lolos.
+**Semua cocok.**
+
+## ADR-123 — `provider-registry`/`executor-core`/`capabilities-core`/`usage-repo` diverifikasi
+
+**Konteks.** Port Fase 4/5 ini ditulis sebagian oleh subagent yang sempat gagal di tengah;
+"laporan selesai" bukan bukti. Semua diverifikasi terhadap oracle JS.
+
+**Bukti & koreksi.**
+- `executor-core` 47 test + `tests/compat/executor-crosscheck.mjs`: **832 kasus** (URL,
+  header, transform) over 104 provider dibandingkan dengan `DefaultExecutor` JS — cocok.
+  Ditemukan & diperbaiki tiga bug nyata dari laporan subagent: skema auth `bearer` menulis
+  `"Bearer undefined"` (quirk sumber) sedangkan skema mentah **tidak** menulis header saat
+  token kosong; `clineHeaders` ditimpa `applyAuth` (bukan `workos:` ganda); konteks uji
+  `nous` harus lewat `credentials.providerSpecificData.baseUrl`.
+- `capabilities-core` 11 test. Tiga ekspektasi uji awal **salah** dan dikoreksi setelah
+  diukur pada JS: `stripAll` menyisakan `generationConfig:{}`/`params:{}`; pesan
+  thinking-only dihapus seluruhnya; `dropOutputConfig` menghapus `output_config` penuh;
+  `gpt-5.5` berformat `openai` sehingga target responses tidak menulis `reasoning`;
+  `gemini-3-pro` berformat `gemini-level` sehingga keluar `thinkingLevel`, bukan budget.
+- `provider-registry` 106+129+26+96 entri cocok penuh (`tests/compat/providers-crosscheck.mjs`).
+- `usage-repo` 22 test (masking, agregasi harian, dedup, chart, log format).
+
+**Catatan.** `bedrock`/`bedrock-xai` memakai `BedrockExecutor`, bukan `DefaultExecutor`, jadi
+dikecualikan dari crosscheck executor (bukan kegagalan).
+
+## ADR-124 — `openai-to-claude.js`: state machine streaming Claude diport
+
+**Konteks.** `openaiToClaudeResponse` (267 baris) adalah translator jawaban yang
+paling banyak dipakai: setiap klien Claude yang bicara ke provider OpenAI-shaped
+lewat jalur ini. Ia bukan transformasi murni — ia memegang blok thinking/teks,
+membuka/menutup `content_block_*`, menampung argumen tool, dan menutup dengan
+`message_delta` + `message_stop`. Sebelum ADR ini belum ada padanannya.
+
+**Keputusan.**
+1. State dipisah ke [`ClaudeStreamState`] bertipe, bukan `Value` bebas. `toolCalls`
+   dan `toolArgBuffers` adalah `Vec<(i64, _)>`, bukan `HashMap` — urutan sisip
+   JS `Map` adalah bagian kontrak (blok ditutup pada urutan dibuka).
+2. Jam diinjeksi (`now_ms`): sumber memanggil `Date.now()` untuk `msg_<ts>`.
+3. Argumen tool **ditampung lalu dikirim sekali** sebagai `input_json_delta` saat
+   finish. Ini meniru sumber karena `sanitizeToolArgs` menulis ulang `Read`
+   (`limit`/`offset`/`pages`) dan potongan JSON setengah jadi tidak bisa di-parse.
+4. `sanitizeReadArgs` memakai `[0-9]` bukan `\d` (`/^\d+$/` JS = ASCII), dan
+   `offset:"-3"` yang jadi `0` (bukan `-3`) karena konversi string→angka terjadi
+   lebih dulu lalu clamp dijalankan pada nilai yang sudah angka.
+5. Angka ditulis dengan pembeda int/float dihapus (`7`, bukan `7.0`) supaya serde
+   memancarkan teks yang sama dengan `JSON.stringify`.
+
+**Bukti.** `translator-openai-core` 9 test baru (hijau) dan
+`tests/compat/translator-openai-to-claude-crosscheck.mjs`: 5 skrip streaming
+(teks+reasoning+usage, tool bertumpuk dengan id berulang dan index tak
+berurutan, sanitasi `Read` termasuk JSON rusak, id pendek + `extend_fields`,
+reasoning lintas vendor) dibandingkan penuh dengan translator JS hidup —
+**5/5 cocok**. Workspace: `cargo test --workspace` 1.503 lulus, `fmt`/`clippy
+-D warnings` bersih.
+
+**Status.** Fungsi selesai. `register(FORMATS.OPENAI, FORMATS.CLAUDE, …)` masih
+wiring Fase 5, tidak diklaim.
+
+## ADR-125 — `translator-dispatch`: pipeline `translateRequest`/`translateResponse` hidup
+
+**Konteks.** ADR-118 mengklaim crate `translator-dispatch` ada; di disk dan di
+git history crate itu **tidak pernah ada**. Translator per-fungsi sudah diport,
+tapi tidak ada kode yang menjalankan urutan pipeline (strip → normalize → tool
+ids → thinking → pair → cleanup) atau memilih pasangan lewat tabel.
+
+**Keputusan.**
+1. Registry tetap `match` statis, tapi kini di satu tempat ([`apply_request_pair`]
+   / [`to_openai`] / [`from_openai`]) — bukan `Map` yang diisi efek samping import.
+2. Pivot OpenAI dipertahankan: pasangan langsung dicek lebih dulu (`claude:kiro`),
+   sisanya lewat `openai` sebagai format antara.
+3. Input yang di sumber dibaca dari global (`Date.now()`, `crypto.randomUUID()`,
+   `process.cwd()`, signature store Gemini, session store) diinject lewat
+   `DispatchEnv` supaya deterministik.
+4. `_toolNameMap` dikembalikan **out-of-band** (`TranslatedRequest::tool_name_map`)
+   alih-alih ditempel di body: di sumber nilainya `Map` JS yang `JSON.stringify`-nya
+   `{}`, jadi tidak ada kontrak wire yang hilang.
+5. Dua pasangan request (`openai-responses→openai`, `openai→openai-responses`)
+   **belum punya port**; keduanya mengembalikan `None` (body lewat apa adanya)
+   dan ditandai di kode, bukan disamarkan.
+
+**Bukti.** `tests/compat/translator-dispatch-crosscheck.mjs`: 5 skenario
+(claude→openai langsung, gemini→claude pivot, openai→claude dengan `strip[]` +
+thinking, openai→openai, pasangan tak dikenal) dibandingkan penuh dengan
+`translateRequest` JS hidup — **5/5 cocok**.
+
+## ADR-126 — `provider-models-core`: lookup model + aturan provider
+
+**Konteks.** `open-sse/config/providerModels.js` dan `open-sse/services/provider.js`
+adalah dua berkas yang dibaca setiap jalur routing (target format, transport,
+strip list, upstream id, alias→id). Tanpa keduanya `handleChatCore` tidak bisa
+dimulai.
+
+**Keputusan.**
+1. Data tidak diduplikasi: `provider-registry` sudah memuat `PROVIDER_MODELS`,
+   jadi crate ini hanya lapisan aturan di atasnya.
+2. **Dua tabel alias, dan perbedaannya nyata.** `PROVIDER_ID_TO_ALIAS`
+   (registry `alias || id`) adalah kunci `PROVIDER_MODELS`; `ALIAS_TO_PROVIDER_ID`
+   juga menerima `aliases[]`. Karena itu `ocg` merutekan ke `opencode-go` tapi
+   **tidak** menemukan model — persis seperti sumber. Sempat salah diterapkan
+   sekaligus, tertangkap crosscheck (20 kasus gagal), lalu diperbaiki.
+3. `getDefaultModel` sengaja **tidak** me-resolve alias ke id (sumber mengindeks
+   tabel langsung), sehingga `kiro` → `null` sedangkan `kr` → model pertama.
+4. Tabel alias digenerate (`tests/compat/gen-provider-aliases.mjs`), bukan diketik.
+
+**Bukti.** `tests/compat/provider-models-crosscheck.mjs` — **138/138** cocok
+(110 lookup model × 8 field, 7 upstream-id termasuk tier/suffix, 14 provider ×
+6 field, 7 aturan body).
+
+## ADR-127 — `executor-runtime`: satu round trip upstream + tangga retry
+
+**Konteks.** `executor-core` memport `buildUrl`/`buildHeaders`/`transformRequest`
+sebagai fungsi murni; yang tidak ada adalah kode yang benar-benar memanggil
+upstream dan menerapkan `BaseExecutor.execute`'s retry/fallback.
+
+**Keputusan.**
+1. `reqwest` dengan `rustls-tls-native-roots`, satu `Client` di `AppState` —
+   padanan satu dispatcher `undici` di sumber.
+2. Tangga retry disalin apa adanya: `502/503/504` mengulang URL yang sama
+   (default 3/3/2 percobaan, delay 3000/2000/3000 ms), `429` **tidak** mengulang
+   melainkan pindah ke URL fallback berikutnya, connect timeout dipetakan ke
+   tangga 502, dan pembatalan pemanggil diteruskan tanpa retry.
+3. Override `retry` per-provider dari registry menang atas tabel default.
+4. **Catatan keamanan:** URL upstream berasal dari registry atau `baseUrl` yang
+   diisi pengguna. Sumber tidak menjalankan `assertPublicUrl` di jalur ini dan
+   port juga tidak — tapi `ssrf-guard-core` tetap wajib di jalur yang mengambil
+   URL dari data request (`/api/proxy-pools/*/test`, helper web-login).
+
+**Bukti.** 4 unit test (normalisasi entri retry, tabel default, aturan 429,
+override registry) + 6 test integrasi route `/v1/chat/completions` terhadap
+upstream mock lokal `127.0.0.1` (round trip non-stream, stream SSE, error
+upstream diteruskan, model hilang 400, provider tak dikenal 404, `requireApiKey`
+menolak tanpa memanggil upstream).
+
+## ADR-128 — Route `/v1/chat/completions`: spine end-to-end pertama
+
+**Konteks.** Sebelum ADR ini tidak ada satu pun jalur yang menghubungkan body
+request ke upstream dan kembali — registry, translator, executor, dan SSE writer
+ada, tapi tidak ada yang menyusunnya.
+
+**Keputusan.**
+1. Urutan mengikuti `handleChat` → `handleChatCore`: `requireApiKey` → resolve
+   model → target format & transport per-model → kredensial → `translateRequest`
+   → `execute` → `translateResponse` → SSE/JSON.
+2. `body.model` diganti `getModelUpstreamId` sebelum dikirim; alias layer tidak
+   bocor ke upstream.
+3. Streaming memakai satu `tokio::spawn` + channel: buffer SSE dipotong per
+   `\n\n`, tiap frame ditranslate, frame hasil diformat `format_sse`, `[DONE]`
+   diteruskan.
+4. Error upstream dibatasi 300 karakter sebelum diteruskan ke klien (sebagian
+   provider memantulkan isi request ke body error).
+5. **Belum ada:** ekspansi combo dan loop multi-akun — keduanya butuh
+   `combo.js`/`accountFallback.js`. Request untuk combo saat ini berakhir 404,
+   bukan jawaban salah.
+
+**Bukti.** 6 test integrasi (lihat ADR-127) + 4 unit test (ekstraksi API key,
+pembatasan error, bentuk UUID v4, tanggal ISO).
+
+## ADR-129 — `oauth-core`: PKCE, alur otorisasi, refresh
+
+**Keputusan.**
+1. Verifier/state dari CSPRNG (`/dev/urandom`), gagal-tertutup — tidak ada
+   fallback ke PRNG lemah.
+2. `state` single-use dan terikat redirect URI; percobaan yang gagal **ikut**
+   menghabiskan flow, jadi callback dengan URI salah tidak bisa diulang.
+3. Flow kedaluwarsa setelah 5 menit; kedaluwarsa dan "tidak dikenal" dibedakan
+   hanya untuk log, keduanya ditolak.
+4. Perbandingan `state` constant-time.
+5. Body token menuruti `encoding` registry (`form` vs `json`) dan hanya memuat
+   `client_secret` bila provider memang memilikinya.
+
+**Bukti.** 10 unit test, termasuk vektor RFC 7636 Appendix B (`code_challenge`).
+
+**Status.** Lapisan protokol selesai. Bagian interaktif CLI (bind port loopback,
+buka browser, tunggu redirect) tetap di `cli/`; alur `[provider]/[action]` per
+provider di `/api/oauth/*` belum diport dan tidak diklaim.
+
+## ADR-130 — `/api/models*` diport dengan dua semantik alias yang berbeda
+
+**Konteks.** `src/app/api/models/route.js` menulis `model → alias`, sedangkan
+`src/app/api/models/alias/route.js` menulis `alias → model`. Itu tidak konsisten,
+tapi ia kontrak: klien membaca satu dan menulis yang lain.
+
+**Keputusan.** Keduanya direproduksi apa adanya dan perbedaannya didokumentasikan
+di modul, bukan "diperbaiki" diam-diam. `AI_MODELS` tidak disalin: ia hanya
+`PROVIDER_MODELS` yang di-flatten, jadi dibangun dari `provider-registry`.
+
+**Bukti.** 1 unit test alias registry + cakupan route lewat test kontrak `server`.
+
+## ADR-131 — `/api/settings`, `/api/pricing`, `/api/tags`, `/api/version`
+
+**Keputusan (keamanan lebih dulu).**
+1. `GET /api/settings` tidak pernah mengembalikan `password` atau
+   `oidcClientSecret`; ia melaporkan `hasPassword`/`oidcConfigured`.
+2. `PATCH /api/settings` membuang `password` dan `mitmSudoEncrypted` dari body
+   **sebelum** apa pun membacanya (CWE-915). Password baru mewajibkan password
+   lama bila sudah ada; bcrypt yang tidak terbaca gagal-tertutup.
+3. `PATCH /api/pricing` memvalidasi setiap field (`input`, `output`, `cached`,
+   `reasoning`, `cache_creation`) sebagai angka non-negatif sebelum menyimpan.
+4. `/api/version` memanggil registry npm tanpa kredensial dan menurunkan
+   kegagalan menjadi `latestVersion: null`, bukan error 500.
+
+**Bukti.** 4 unit test (payload menyembunyikan dua secret, OIDC belum
+terkonfigurasi, perbandingan versi numerik, daftar kunci terproteksi).
+
+## ADR-137 — `/v1/models/{*path}`: catch-all kind dan lookup model
+
+**Konteks.** `src/app/api/v1/models/[...model]/route.js` melayani dua hal dengan satu
+URL: slug kapabilitas (`image`, `tts`, `stt`, `embedding`, `image-to-text`, `web`) dan
+lookup satu model (`provider/model`). Parameter catch-all diperlukan karena id model
+berisi `/`.
+
+**Keputusan.**
+1. `server/src/routes/v1.rs` memasang `/v1/models/{*path}` di samping `/v1/models` dan
+   `/v1/models/info`. Path di-trim, lalu satu segmen yang cocok slug → daftar
+   terfilter; selain itu → lookup dengan 404 berbadan
+   `{error:{message,type:"invalid_request_error",code:"model_not_found"}}`.
+2. **Deviasi sadar dari source:** `listable_models` sekarang menetapkan `kind`
+   **per model**, bukan dari model pertama provider. Source JS memang per-model
+   (`modelKind(model)`); versi Rust sebelumnya memberi satu kind untuk seluruh
+   provider sehingga `/v1/models/image` bisa memuat model chat. Dicatat di sini
+   karena ia memperbaiki perilaku, bukan mereproduksinya.
+
+**Bukti.** `tests/v1_extra_routes.rs` (slug terfilter, id tak dikenal → 404, id dari
+daftar → 200).
+
+## ADR-138 — `/v1/systemone`
+
+**Keputusan.** `server/src/routes/systemone.rs` memport `handleSystemone` +
+`systemoneCore`:
+1. Validasi payload di batas kepercayaan (`state` wajib; `questions` atau `fields`
+   menurut `payloadShape` model; model tak terdaftar menerima keduanya).
+2. URL dari `systemoneConfig` registry, `providerSpecificData.baseUrl` menimpanya
+   lewat `buildSystemoneUrl` — tanpa menggandakan `/v1` atau `/v1/systemone`.
+3. `{accountId}`/`{model}` di-expand, selector upstream diganti
+   (`model_upstream_id`, atau `upstreamModelId` custom model).
+4. Amplop Cloudflare `{result:{answers}}` dibuka sebelum dikirim ke klien.
+5. Usage dicatat best-effort; kegagalan tulis tidak menggagalkan panggilan.
+
+**Keamanan.** `requireApiKey` + kontrol akses per-key jalan sebelum lookup kredensial.
+Token hanya ke header upstream, tidak pernah ke log atau body error.
+
+**Bukti.** 5 unit test (`validate_payload`, `build_url`) + 2 test integrasi dengan
+upstream mock lokal.
+
+## ADR-139 — `/v1/videos/*`
+
+**Keputusan.** `server/src/routes/videos.rs` memport `handleVideoCreate`/`handleVideoGet`
++ `handleVideoProxyCore` (bentuk xAI):
+1. Body JSON diparse hanya untuk prefix model; **body multipart diteruskan byte-per-byte**
+   (re-encode akan mengubah boundary).
+2. Prefix provider dibuang dari `model` sebelum diteruskan.
+3. Rotasi akun hanya untuk 401/403/429 — status yang upstream kembalikan **sebelum**
+   job dibuat. 5xx/network error tidak pernah dikirim ulang.
+4. `x-9router-connection-id` dikembalikan agar klien bisa mem-poll akun yang sama.
+
+**Keamanan.**
+- `sanitizeSecrets`: `Bearer <8+ char>` dan nilai `accessToken`/`refreshToken`/`apiKey`
+  koneksi diganti `[redacted]` sebelum menyentuh klien.
+- Body tanpa model yang terbaca (multipart) **ditolak** untuk key terbatas:
+  target yang tak bisa diverifikasi bukan target yang diizinkan.
+- Poll tanpa kredensial → 400, bukan kredensial akun lain.
+
+**Batas.** Jalur `videoConfig.executorDriven` (browser executor, `generateMedia`)
+menjawab **501** — port executor media belum ada. Adapter `openrouter`/`vertex` juga
+belum diport (vertex butuh minting token SA RS256).
+
+**Bukti.** 3 unit test sanitasi/encoding + 3 test integrasi (tanpa kredensial → 400,
+combo → 400, poll tanpa kredensial → 400).
+
+## ADR-140 — `/v1beta/models/{*path}`
+
+**Keputusan.** `server/src/routes/gemini_v1beta.rs`:
+1. `:streamGenerateContent` vs `:generateContent` ditentukan **sufiks URL**, bukan field
+   body — konvensi Gemini API yang dipakai `@google/genai`.
+2. Jalur TTS native (model `tts` Gemini, atau `responseModalities` memuat `AUDIO`)
+   diteruskan langsung ke `generativelanguage.googleapis.com` dengan kredensial
+   koneksi; jalur lain dikonversi ke bentuk internal, lewat `chat_completions`, lalu
+   dikonversi balik (`GenerateContentResponse` atau Gemini SSE tanpa `[DONE]`).
+3. `content-encoding`/`content-length` upstream **tidak** diteruskan: body sudah
+   didekode, meneruskan header kompresi membuat klien mendekompres byte polos.
+
+**Keamanan.** Id model menuju URL upstream, jadi divalidasi ke charset Gemini
+(`[A-Za-z0-9_.:-]+`) — menutup `..` dan pergantian scheme. `requireApiKey` + kontrol
+akses per-key sebelum lookup kredensial.
+
+**Batas.** Konversi Gemini→internal di route ini tetap lossy seperti source (teks saja:
+system instruction + satu pesan per `contents`), dan body asli tidak membawa
+`tools`/`generationConfig` lain.
+
+**Bukti.** 5 unit test (path, charset, modality, konversi body, peta finish_reason) +
+1 test integrasi end-to-end non-streaming.
+
+## ADR-141 — Kontrol akses per-API-key di Rust
+
+**Konteks.** `src/sse/services/keyAccess.js` menegakkan allow list pada **semua** jalur
+inferensi. Port Rust sebelumnya hanya punya helper murni (`key-access-core`) — tidak
+ada enforcer, sehingga key terbatas bisa memanggil model apa pun lewat
+`/v1/chat/completions`, `/v1/embeddings`, `/v1/search`, `/v1/models`, dst.
+
+**Keputusan.** `server/src/key_access.rs` memport mesin DB-nya:
+`extract_client_api_key` (Bearer → `x-api-key` → `x-goog-api-key` → `?key=`),
+`context`, `enforce`, `enforce_resolved`, `enforce_provider`, `filter_models_list`.
+Pencocokan exact + case-insensitive pada identitas **hasil resolve** (alias dan combo
+resolve ke target yang sama). Dipakai di: chat/completions, embeddings, images, tts,
+stt, search, web/fetch, models (+catch-all), systemone, videos, v1beta native TTS.
+
+**Keamanan.**
+- Urutan pembacaan key sama dengan guard; membaca lebih sedikit akan membuat key
+  terbatas yang dikirim sebagai `x-goog-api-key` tampak "tanpa key" = tak terbatas.
+- Pemeriksaan jalan **sebelum** lookup kredensial: permintaan yang ditolak tidak
+  pernah menyentuh akun provider.
+- Target yang tak bisa diverifikasi (model kosong, body multipart) ditolak untuk key
+  terbatas.
+
+**Bukti.** 2 unit test di `key_access.rs`, 3 test integrasi (allow list kosong
+menyembunyikan semua model; model di luar daftar → 403 dengan pesan source), dan
+`tests/unit/key-access.test.js` tetap 24/24.
+
+## ADR-142 — Lima pemindai `auto-import` kredensial lokal
+
+**Konteks.** `oauth/{commandcode,kiro,cursor,zed,xiaomi-mimo}/auto-import` membaca
+penyimpanan kredensial aplikasi lain di mesin ini. Semuanya read-only dan tidak
+pernah menyimpan apa pun — klien mem-POST hasilnya ke route import masing-masing.
+
+**Keputusan.** `server/src/routes/oauth_auto_import.rs`, satu fungsi per sumber,
+semua path dibangun dari `$HOME`/`$APPDATA`/`$XDG_*` + segmen **konstanta**.
+
+1. **commandcode** — `~/.commandcode/auth.json`, `apiKey` wajib.
+2. **kiro** — `~/.aws/sso/cache/*.json` (yang berawalan `aorAAAAAG`), lalu
+   `clientIdHash` → file registrasi klien, lalu ARN profil dari
+   `profile.json`. ARN dinormalkan ke `us-east-1` (`normalize_codewhisperer_arn`),
+   seperti sumber — gateway menolak region lain.
+3. **cursor** — `state.vscdb` dibaca lewat driver SQLite crate sendiri, jadi
+   tidak butuh biner `sqlite3` maupun addon native. Cek "terpasang" di Linux
+   (`cursor` di PATH atau `.desktop`) tetap dipertahankan.
+4. **zed** — keyring OS: `secret-tool` (Linux), `security` (macOS), Credential
+   Manager via PowerShell `CredRead` (Windows). Parser `parseSecretToolSearch`
+   memindai stderr **dan** stdout karena versi secret-tool berbeda menaruh
+   atribut di salah satunya. `systemId` dari `kv_store` Zed, UUID acak bila tak ada.
+5. **xiaomi-mimo** — `auth.json` MiMo Desktop; `passToken` dari cookie store
+   **tidak** dipindai (baca cookie DB yang terkunci saat Desktop berjalan);
+   medan itu dikembalikan `null` secara eksplisit.
+
+**Keamanan.** Scanner read-only, kredensial tidak pernah masuk log; pesan error
+hanya menyebut file mana yang diperiksa dan mengapa gagal parse.
+
+**Bukti.** 5 unit test (ARN, parser secret-tool, normalisasi JSON-string, bentuk
+UUID, path di bawah `$HOME`).
+
+## ADR-143 — Sisa endpoint `/api/oauth/*` per provider
+
+**Keputusan.** `server/src/routes/oauth_extra.rs`:
+
+1. `kiro/social-authorize` — PKCE S256 + URL `prod.us-east-1.auth.desktop.kiro.dev`,
+   `redirect_uri=kiro://kiro.kiroAgent/authenticate-success` (satu-satunya yang
+   di-whitelist Cognito).
+2. `kiro/social-exchange` — POST ke layanan auth Kiro, lalu simpan koneksi;
+   email diambil dari JWT (`email` → `preferred_username` → `sub`).
+3. `kiro/import-cli-proxy` — `normalizeKiroExternalIdpAuth`. **Urutan validasi
+   mengikuti sumber**: `access_token`, `refresh_token`, `client_id`,
+   `token_endpoint`, `scopes`, `profile_arn` — tiap medan dilaporkan sendiri.
+   `token_endpoint` divalidasi ke allow-list Microsoft di `utils-core`.
+4. `xiaomi-mimo/api-key` — validasi `sk-` di depan (selalu), probe `/models`
+   (soft-fail: jaringan terblokir tidak menggagalkan import), dedup berdasarkan
+   uid / key / identitas sesi+region, lalu create atau update di tempat.
+5. `xiaomi-mimo/login/{start,status}` — dua hop login Desktop (`me` → SSO →
+   SPA). Sesi disimpan di `AppState::login_sessions` (map ber-key, TTL 15 menit,
+   disapu tiap `start`) alih-alih cookie: satu proses Rust punya satu memori, jadi
+   ini ekuivalen dan tidak mengekspos apa pun ke klien.
+
+**Batas.** Proxy halaman `account.xiaomi.com` (`src/proxy.js` → `runTakeover`)
+tidak diport: ia middleware penuh yang meneruskan lalu lintas browser, bukan
+endpoint backend. `login/status` mengembalikan `pending` sampai identitas
+tertangkap oleh jalur itu.
+
+**Bukti.** 7 unit test (URL social, email JWT, validasi external_idp + urutannya,
+peta region, parsing path URL).
+
+## ADR-144 — Scheduler latar dan refresh token
+
+**Konteks.** `initializeApp.js` + `backgroundTokenRefresh.js` menyalakan
+scheduler sekali per proses. Port Rust sebelumnya **tidak punya scheduler sama
+sekali**, dan `checkAndRefreshToken` tidak ada di jalur chat.
+
+**Keputusan.**
+
+1. Crate baru **`token-refresh-core`** — bagian murni (jam di-inject):
+   `parse_time_ms`, `credential_expiry_ms`, `should_refresh_credentials`,
+   `merge_refreshed_credentials`, `select_connections_needing_refresh`.
+2. `server/src/services/token_refresh.rs` — bagian jaringan
+   (`refresh_token_by_provider`) dari `oauth_config` registry. Provider yang
+   butuh langkah non-OAuth (`vertex`, `github`, `kiro`) menjawab dengan error
+   eksplisit, bukan setengah implementasi.
+3. `server/src/services/scheduler.rs` — dua scheduler:
+   - token refresh: tick awal 10 dtk, interval 5 mnt, **fail-open** per koneksi,
+     jeda berjitter antar akun (12 dtk untuk `antigravity`/`gemini-cli`, 1,5 dtk
+     lainnya) supaya tidak membanjiri Google. `DISABLE_BACKGROUND_TOKEN_REFRESH`
+     mematikan seluruhnya.
+   - watchdog tunnel 60 dtk: hanya memulihkan transport yang diaktifkan user,
+     dan re-read settings tiap tick sehingga toggle berlaku tanpa restart.
+4. Jalur chat memanggil refresh proaktif sebelum attempt (`attempt_with_credentials`),
+   menulis balik hasilnya lewat `update_provider_connection` — sama seperti
+   `checkAndRefreshToken`.
+5. `main.rs` memulai keduanya dengan `Weak<AppState>`; shutdown membatalkan
+   handle-nya, jadi tidak ada task yang menahan DB.
+
+**Bukti.** 7 unit test di `token-refresh-core`, 2 di `scheduler`
+(env truthiness, monitoring), plus 1825 test workspace.
+
+## ADR-145 — `9router show` di binary Rust
+
+**Keputusan.** `server/src/cli.rs` + dispatch di `main.rs`:
+
+* `show [tool…] [--json]` membaca config lokal setiap tool lewat
+  `routes::cli_tools::tool_status` (pembaca yang sama dengan route dashboard,
+  jadi keduanya tak bisa berbeda), dan **selalu memasking** API key
+  (`mask_key`: 4 karakter awal + `…` + 4 terakhir).
+* `--version` / `--help` menjawab dari binary yang sama.
+
+**Yang tidak diport, dan alasannya.** Launcher `cli/cli.js` (port scan, PID
+record, supervisi proses, auto-update, buka browser, tray) men-spawn proses
+**Node**. Di port ini server *adalah* binary Rust, jadi pekerjaan launcher
+dikerjakan `main.rs` (bind, migrasi, scheduler, shutdown graceful); mereproduksi
+logika spawn/update Node akan mensupervisi proses yang tidak ada lagi. Tray
+adalah urusan GUI native, di luar backend. `connect` menulis config tool — itu
+sudah tersedia sebagai `/api/cli-tools/<tool>-settings`, dan parser argumennya
+ada di paket launcher.
+
+**Bukti.** 5 unit test (masking, normalisasi URL, `v1` tunggal, cakupan tool,
+id tak dikenal) + smoke `9router show --json` pada binary nyata.
+
+## ADR-146 — Menutup gap audit penutupan
+
+**Konteks.** Audit read-only menemukan enam gap perilaku di balik klaim
+"176/176 route". Route terdaftar belum berarti handler berperilaku sama.
+
+**Keputusan.**
+
+1. **Refresh token jadi satu helper.** `services/token_refresh.rs::ensure_fresh_credentials(state, provider, creds, force)` — memutuskan, menyegarkan, dan
+   **menulis balik** hasilnya; fail-open (kegagalan refresh mengembalikan kredensial
+   apa adanya, seperti sumber). Dipakai oleh:
+   - `chat.rs` (proaktif, sebelum attempt),
+   - `media_v1.rs::select_credentials` → embeddings, images, tts, transcriptions, search,
+   - `systemone.rs`, `videos.rs`, `gemini_v1beta.rs` (TTS native),
+   - `providers.rs::probe_connection` (test koneksi OAuth),
+   - `usage_connection.rs` (codex-reset-credits GET).
+2. **Retry 401/403 sekali** di `run_single_model`: forced refresh → satu percobaan
+   ulang. Tidak pernah loop; bila refresh gagal, jalur fallback akun/model yang ada
+   tetap berjalan. Ini perilaku `chatCore.js:449-491`.
+3. **Buffer log konsol** (`services/console_logs.rs`): cincin 200 baris, batch 50,
+   flush 100 ms, ANSI dibuang, event `line`/`lines`/`clear`, subscriber putus
+   dibersihkan. `GET`/`DELETE`/stream `/api/translator/console-logs` kini mengirim
+   data nyata; `chat.rs` mencatat baris ROUTING dan error upstream (teks sudah
+   dipotong 300 karakter, tanpa header/kredensial).
+4. **Method yang hilang**: `GET`+`DELETE /api/providers/web-login`,
+   `GET /api/oauth/cursor/import`, `GET /api/usage/{id}/codex-reset-credits`,
+   `DELETE`+`PATCH /api/cli-tools/antigravity-mitm`, `OPTIONS /api/tags`.
+   `POST web-login` dan `PATCH mitm` tetap 501/eksplisit karena butuh browser dan
+   helper DNS/CA yang tidak ada di build ini.
+5. **`POST /api/providers/{id}/test`** kembali ke kontrak sumber
+   `{valid, error, refreshed}`. Provider tanpa `validateUrl` → `valid:false,
+   error:"Provider test not supported"` — bukan `{ok:true, skipped:true}`.
+6. **`mask_key`** disamakan persis: `<12` unit UTF-16 → `****`, selain itu
+   `6 depan…4 belakang`.
+
+**Deviasi yang tetap terbuka (bukan gap perilaku).** Body stream SSE tetap
+`{"type":…}` seperti sumber, tetapi header SSE Rust ditambah `Cache-Control`/
+`Connection` oleh `axum::Sse` — superset yang kompatibel. Token push tidak pernah
+memuat kutipan request body.
+
+**Bukti.** `tests/audit_gaps.rs` (13 kasus), `tests/token_refresh.rs` (5),
+`tests/route_parity.rs` (3, termasuk uji mutasi), 7 unit test buffer, dan smoke
+runtime nyata: `logs:["log ROUTING openai/gpt-4o"]` lalu stream
+`init` → `line` → `lines`, DELETE mengosongkan.
+
+**Koreksi (audit lanjutan, 2026-11-27).** Dua klaim di atas ternyata belum
+benar-benar terpasang, dan satu bug laten ketemu saat menutupnya:
+
+- `systemone.rs` mulanya **tidak** memanggil helper — kredensial hasil seleksi
+  langsung dikirim ke upstream. Kini cabang `Selection::Credentials` me-refresh
+  sebelum request, dan jalur API-key tetap tidak tersentuh (helper mengembalikan
+  kredensial apa adanya bila tak ada refresh token).
+- Scheduler (`services/scheduler.rs`) mulanya memanggil `refresh_token_by_provider`
+  langsung, jadi refresh latar dan refresh request-path **tidak** berbagi lock.
+  Kini `refresh_connection` memakai `ensure_fresh_credentials(..., force = true)`.
+- Bug laten: `refresh_token_by_provider` mengembalikan body OAuth mentah
+  (`access_token`, `expires_in`), sedangkan `merge_refreshed_credentials` membaca
+  bentuk kredensial (`accessToken`, `expiresIn`). Akibatnya setiap refresh
+  OpenAI/xAI/Codex dkk. dianggap "tidak menghasilkan kredensial" dan token baru
+  tidak pernah tersimpan. Sekarang `token_response_to_credentials` memetakan
+  snake_case → camelCase sebelum merge.
+
+**Bukti tambahan.** `tests/token_refresh_lock.rs` (4), `tests/systemone_refresh.rs`
+(3). Yang pertama menjalankan endpoint token mock yang **merotasi** token dan
+menolak token yang sudah dipakai (`invalid_grant`) — satu koneksi, tiga pemanggil
+bersamaan: token awal dipakai tepat sekali, kredensial akhir valid, hasil
+dipersistensikan; dua koneksi berbeda tidak saling menunggu.
+
+**Koreksi 2026-11-27 — dedupe per nilai token.** Lock per koneksi ternyata
+**tidak** cukup: dua baris `providerConnections` boleh berbagi satu refresh token
+(lihat `bulk-import`, dan aturan "access_token: never dedup" di
+`db-repos/src/connections.rs`), sehingga id koneksi berbeda memberi lock berbeda
+dan keduanya mem-POST token yang sama. `dedup_by_refresh_token` sekarang meniru
+`dedupRefresh`: kunci `provider:refreshToken`, hasil `Ok` dipakai ulang selama
+10 detik, `Err` tidak di-cache. `connections_sharing_a_refresh_token_rotate_it_once`
+gagal bila dedupe dilewati (dibuktikan dengan mem-bypass-nya).
+
+**Batasan yang tetap terbuka.** `if_rotated_by_peer` dan `refreshed_after`
+bergantung pada `lastRefreshAt` yang ditulis kedua jalur; penanda di milidetik
+yang sama dianggap "tidak lebih baru", jadi waiter memakai token yang sudah
+dirotasi (bukan mengulang token lama) — aman, hanya melewatkan satu kesegaran.
+
+## ADR-147 — Guard parity route otomatis
+
+**Konteks.** Dua inventaris manual sama-sama melaporkan "176/176" sementara method
+dan handler masih hilang. Hitungan path bukan parity.
+
+**Keputusan.** `tests/route_parity.rs`:
+- **Sisi sumber**: struktur direktori `src/app/api/**/route.js` *adalah* daftar
+  route (tidak ada parsing JS rapuh); verb dibaca dari `export async function`,
+  `export const`, dan re-export `export { GET } from`.
+- **Sisi Rust**: router **dijalankan**, bukan di-grep. Setiap path keluarga
+  dikirim `OPTIONS`/verb; `405 Method Not Allowed` berarti verb tidak terdaftar.
+  Route yang dibangun `format!`, segmen dinamis, atau sub-router tergabung
+  terhitung sama.
+- Route 501 dihitung terdaftar, tetapi **daftar 501 harus persis** daftar yang
+  didokumentasikan — stub baru yang diam-diam menggagalkan test.
+
+**Bukti.** Uji mutasi: menyisipkan satu route fiktif ke sisi sumber membuat test
+gagal (`FAILED ... "/api/__parity_canary__"`); tanpa mutasi 3/3 lulus pada 176
+route sumber.
+
+## ADR-148 — Seam test tidak memakai environment variable proses
+
+**Konteks.** `tests/token_refresh_lock.rs` dan `tests/systemone_refresh.rs`
+mengalihkan endpoint token dengan `std::env::set_var("NINE_ROUTER_TEST_TOKEN_URL")`.
+Harness Rust menjalankan test satu binary secara paralel dalam thread: mutasi env
+bersama adalah data race (`setenv`/`getenv` tidak thread-safe, dan `set_var`
+sudah `unsafe` di edisi 2024), penjaga yang ada hanya mengurutkan test dalam
+satu file, dan nilai env yang bocor (test panic sebelum `remove_var`) terbawa ke
+test berikutnya.
+
+**Keputusan.** `crates/server/src/test_hooks.rs` — sebuah `Mutex<Option<String>>`
+proses dengan guard RAII yang mengosongkannya saat `Drop`. Modulnya
+`#[cfg(any(test, feature = "test-hooks"))]`, dan `test-hooks` bukan fitur default,
+jadi build produksi tidak punya modul, fungsi, maupun string itu (diverifikasi
+dengan `nm`/`strings` pada `target/debug/server`). Endpoint tetap dari registry;
+hanya URL-nya yang bisa dialihkan.
+
+**Bukti.** `nm -C target/debug/server | grep -ci test_hooks` → 0;
+`strings … | grep -c NINE_ROUTER_TEST_TOKEN_URL` → 0. Ketiga file test yang
+terdampak lulus; `clippy --all-targets` bersih dengan dan tanpa fitur.
+
+## ADR-149 — Penulisan usage & request-detail di jalur inferensi (Fase 8)
+
+**Konteks.** `usage_repo::save_request_usage`, `track_pending_request` dan
+`db_repos::request_details::flush_request_details_batch` sudah diport sejak
+ADR-123, tapi hanya `/v1/systemone` yang memanggilnya. Jalur chat — tempat
+hampir semua trafik lewat — menulis **nol** baris ke `usageHistory`, jadi
+`/api/usage/stats`, `/api/usage/logs`, cost harian dan `/api/usage/request-details`
+semuanya kosong pada binary Rust meski dashboard membaca endpoint yang sama.
+Penyebabnya bukan fungsi yang hilang, melainkan wiring: `chatCore.js` memanggil
+`trackPendingRequest`/`appendRequestLog`/`saveRequestDetail` di setiap cabang
+(streaming, non-streaming, error), dan Rust tidak punya padanannya.
+
+**Keputusan.**
+
+1. `db_repos::request_details::RequestDetailsBuffer` — `writeBuffer`,
+   `cachedConfig` dan `CONFIG_CACHE_TTL_MS` dari
+   `requestDetailsRepo.js`, sebagai state murni. Timer dan hook shutdown tetap
+   milik pemanggil (`server::services::scheduler`), sesuai batas yang sudah
+   ditetapkan di modul itu. `isFlushing` tidak diport: drain-nya sinkron di
+   bawah `Mutex`, jadi tidak ada `await` yang bisa menyisip.
+2. `server::services::usage_log` — `record_usage` (`saveUsageStats`),
+   `record_pending` (`trackPendingRequest`), `record_detail`/`flush_details`,
+   `RequestTracker` (pasangan `started: true`/`false` per request),
+   `usage_from_response` (`extractUsageFromResponse`) dan
+   `build_request_detail` (`buildRequestDetail`).
+3. `chat_with_endpoint` menggantikan `chat_completions` sebagai entry bersama;
+   `/v1/messages`, `/v1/responses`, `/v1/responses/compact`,
+   `/v1beta/models/{model}:{action}` dan `/v1/api/chat` meneruskan path
+   masing-masing sebagai `clientRawRequest.endpoint`, persis seperti sumber
+   membaca `url.pathname`. `/v1/chat/completions` tetap nama publiknya.
+4. Streaming menulis usage setelah stream benar-benar habis: `mergeUsage`
+   melintasi chunk di loop awal dan di task ekor, lalu `tracker.finish`
+   dipanggil dari task itu sehingga baris usage tidak hilang saat klien
+   memutus setelah frame pertama.
+5. `exactEmbeddingUsage` diport harfiah (integer, prompt-only, total cocok,
+   `estimated` ditolak) dan dipanggil pada respons 2xx `/v1/embeddings`.
+
+**Yang sengaja tidak berubah.** Token tetap dikanonikalisasi lewat
+`usage_core::tracking::canonicalize_usage` sebelum disimpan, jadi dedupe
+`save_request_usage` melihat angka yang sama seperti sumber. Dependency baru
+`server → usage-core` hanya untuk fungsi murni itu dan `merge_usage`.
+
+**Bukti.** `cargo test -p db-repos --lib` 101 hijau (4 test buffer baru);
+`cargo test -p server --lib` 194 hijau; `cargo test -p server --features
+test-hooks --test chat_route` 10 hijau; `cargo clippy -p server -p db-repos
+--all-targets` tanpa diagnostik; `cargo fmt --check` bersih.
+
+**Belum.** `appendRequestLog` di sumber adalah no-op (`export async function
+appendRequestLog() {}`), jadi tidak ada yang perlu diport. Baris log konsol
+`saveUsageStats` (`📊 USAGE …`) tidak dicetak — sumber menandainya
+`silent: true` di keempat pemanggil chat.
+
+**Update (2026-11-27):** `providerRequest` dan `providerResponse` kini diisi.
+`UpstreamResponse.transformed_body` (body yang benar-benar di-POST, =
+`finalBody` sumber) disimpan di tracker lewat `set_provider_request` setelah
+`execute()`/`execute_shaped` sukses — persis titik sumber membaca
+`result.transformedBody`. `providerResponse`: jalur non-streaming menyimpan
+body mentah upstream (`responseBody || null` → `truncateField(null)` = `{}` di
+lapisan flush, identik dengan `requestDetailsRepo.js`); jalur streaming
+menyimpan literal `"[Streaming - raw response not captured]"` saat stream
+mulai, lalu detail akhir menulis `response` berbentuk
+`{content, thinking, type: "streaming"}` dengan `providerResponse` = konten
+terakumulasi (fallback `"[Empty streaming response]"`), meniru
+`accumulatedContent`/`accumulatedThinking` di `stream.js`. Detail error
+(`tracker.fail`) tetap menyimpan `providerRequest` bila executor sudah
+mengembalikan body, seperti cabang `!providerResponse.ok` sumber.
+
+**Masih belum:** `pxpipe`. Tahap pxpipe (dan seluruh token-saver pre-translate:
+rtk/headroom/caveman/ponytail) belum ada di jalur chat Rust, jadi tidak ada
+summary yang bisa ditulis — menulis `pxpipe: null` palsu bukan parity. Field
+ini terisi otomatis begitu tahap compress diport (pemanggil cukup memasukkan
+summary ke tracker); lapisan flush `db-repos` sudah menanganinya (js_truthy
+gate) sejak ADR-123.
+
+## ADR-150 — Tiga jalur refresh provider: github, kiro, vertex
+
+**Konteks.** ADR-144 menjawab `Err` untuk `vertex`, `github` dan `kiro` karena
+refresh mereka bukan OAuth POST biasa. Itu meninggalkan tiga provider tanpa
+refresh nyata: scheduler dan jalur chat keduanya gagal fail-open pada mereka,
+sehingga koneksi OAuth github/kiro mati saat token kadaluarsa dan vertex
+service-account tidak pernah bisa minting token. Sumber
+(`open-sse/services/tokenRefresh.js` + `providers.js`) punya handler khusus
+untuk ketiganya; sekarang semuanya ada di Rust.
+
+**Keputusan.**
+
+1. `github` dihapus dari daftar tanpa handler: `refreshGitHubToken` di sumber
+   hanya delegasi ke `refreshAccessToken("github", …)`, jalur generik. Profile
+   `includeClientSecret: (cfg) => !!cfg?.clientSecret` sudah persis aturan
+   `token_request` oauth-core (secret hanya bila endpoint punya satu), jadi
+   github memakai `refresh_with_endpoint` apa adanya — URL registry
+   `https://github.com/login/oauth/access_token`, form body tanpa secret.
+2. `kiro` — `refreshKiroToken` dengan tiga cabang dari `providerSpecificData`:
+   - `external_idp`: body form dibangun `utils_core::kiro_external_idp`
+     (helper yang sama dengan importer), POST ke `tokenEndpoint` psd. Guard
+     Microsoft-host https berlaku apa adanya.
+   - `idc` (atau clientId+clientSecret ada, terlepas dari authMethod — sumber
+     `if (clientId && clientSecret)`): JSON POST camelCase
+     (`clientId/clientSecret/refreshToken/grantType`) ke
+     `https://oidc.{region}.amazonaws.com/token`, default `us-east-1`.
+   - social (builder-id): JSON POST `{"refreshToken": …}` ke
+     `socialRefreshUrl` registry dengan header identitas Kiro
+     (`buildKiroIdentityHeaders`, seed `clientId || refreshToken ||
+     profileArn`, client **runtime** — default argumen sumber; executor
+     `build_headers` memakai streaming, jadi pasangan ini diturunkan ulang
+     dari `config_core::kiro_client` dengan api/metrics runtime).
+   Ketiga cabang lalu menjalankan `resolveKiroProfileArnPatch`: arn tersimpan
+   menang, arn dari respons menang berikutnya, else `fetchKiroProfileArn`
+   (POST `ListAvailableProfiles` ke codewhisperer, header identitas, swallow
+   semua error). Patch masuk sebagai `providerSpecificData: {profileArn}` yang
+   `merge_refreshed_credentials` merge ke psd tersimpan.
+3. `vertex`/`vertex-partner` — `refreshVertexToken`: `parseVertexSaJson`
+   (type service_account + client_email + private_key + project_id, else
+   null), mint JWT RS256 dari kunci PKCS#8 (`jsonwebtoken`, sudah dep server
+   untuk OIDC) dengan claim set sumber (`scope` cloud-platform, iss
+   client_email, aud Google token URL, iat/exp 1 jam), POST
+   `grant_type=jwt-bearer` ke `https://oauth2.googleapis.com/token`, cache per
+   client_email dengan gate `expiresAt - now > 5*60*1000` (sama dengan
+   `vertexTokenCache`). Jawaban `{accessToken, expiresAt}` — `expiresAt`
+   langsung, bukan `expiresIn`, seperti sumber.
+4. POST + pemetaan respons diekstrak ke `post_token_request` yang dipakai
+   semua jalur (error bounded 500 char, non-2xx → `{"error": …}` `Ok`, bukan
+   `Err`). `build_refresh_extra` dan sentinel `__raw_form` dihapus — kode
+   mati sejak kiro tidak pernah sampai `refresh_with_endpoint`.
+5. Dedup per refresh-token tetap membungkus ketiga handler (sumber
+   `dedupRefresh("kiro"/…)`; vertex di-sumber tidak dedup via dedupRefresh
+   melainkan cache sendiri — cache vertex dipertahankan sebagai cache
+   terpisah, dedup generik di atasnya tidak mengubah perilaku karena
+   kuncinya token yang tidak berubah).
+
+**Bukti.** Tes baru `crates/server/tests/refresh_handlers.rs` (9): wire github
+(URL, content-type, form fields, tanpa secret), dispatch external_idp
+(https-guard Microsoft), wire social via seam (`post_kiro_json` + identity
+headers, runtime client `api/codewhispererruntime#`), seed-chain identitas,
+endpoint-derivation idc, live AWS OIDC (invalid_grant → `Ok(error object)`
+status 400), gate SA JSON, claim set JWT (RS256/scope/iss/aud/iat/exp),
+cache vertex (hit > 5 mnt, miss < 5 mnt). `cargo test -p server --features
+test-hooks` 288 hijau / 11 binary; `cargo clippy -p server --all-targets -D
+warnings` bersih; `cargo fmt --check` bersih. Route parity tetap hijau
+(176 route).
+
+**Batas parity.** external_idp diverifikasi di level dispatch + validator
+(mock http ditolak guard https; bentuk body dikunci tes utils-core) — wire
+penuh butuh mock TLS yang client reqwest bersama tidak percaya offline. idc
+dan social diuji terhadap host nyata/lokal seperti dijelaskan. Kunci tes
+vertex (`fixtures/vertex_test_key.pkcs8`) throwaway 2048-bit, dibangkitkan
+lokal, tidak ada nilai rahasia.
+
+## ADR-151 — Envelope usage murni terhubung ke `/api/usage/{id}`
+
+**Konteks.** `usage-report-core` memuat 17 modul envelope hasil port ADR-108/109
+(shaping pasca-fetch, transport tetap di JS saat itu). Crate itu **tidak punya
+konsumen produksi**: `server::routes::usage_connection` hanya menangani
+`xiaomi-mimo`, sisanya jatuh ke fetch generik (`usage.url` registry, body mentah
+diteruskan apa adanya). Akibatnya `/api/usage/{id}` untuk groq, opencode-go,
+opencode-zen, github, kimi, deeprelay mengembalikan bentuk upstream mentah,
+bukan `{plan, quotas}` yang dashboard harapkan — beda kontrak, bukan beda angka.
+
+**Keputusan.**
+
+1. `usage-report-core` menjadi dependensi `server`; `usage_connection` menambah
+   `shaped_usage(state, connection)` yang dipanggil sebelum fetch generik.
+   `None` = provider tanpa envelope murni → jalur generik lama tidak berubah.
+2. Enam provider terhubung sekarang, masing-masing transport GET tunggal:
+   - `groq` — `usage.url` registry, Bearer; kuota dibaca dari header
+     `x-ratelimit-*` (`groq_usage_envelope`).
+   - `opencode-go` / `opencode-zen` — `usage.url` registry, Bearer; satu
+     `opencode_usage_envelope` dengan `OpenCodeFlavor` berbeda.
+   - `github` — `token <oauth>` (bukan Bearer), header dari
+     `providerRegistry::provider_oauth_json()` (`apiVersion`, `userAgent`) dan
+     URL dari `usage.url`; `github_usage_envelope` mengembalikan `Result`
+     sehingga `Err` dibungkus prefix sumber `Failed to fetch GitHub usage: `.
+   - `kimi` — `x-api-key` untuk API key, `Authorization: Bearer` untuk OAuth;
+     `usage_envelope` menerima `ok/status/body` sebagai teks (sumber mem-parse
+     sendiri di envelope).
+   - `deeprelay` — `usage.url` registry, Bearer; `deeprelay_usage_envelope`.
+3. URL diambil dari registry (`/usage/url`) alih-alih hardcode, kecuali kimi
+   yang URL-nya tidak ada di blok registry (tetap literal `usage/kimi.js`).
+4. Transport diekstrak ke `fetch_usage` → `UsageFetch {ok,status,headers,body,text}`
+   supaya tiap envelope menerima bentuk yang sama seperti `response` di sumber.
+5. Seam test: `test_hooks::usage_url_override` (proses-static + guard `Drop`,
+   pola yang sama dengan `token_url_override` ADR-148) mengganti URL upstream
+   untuk test integrasi; tidak ada env var, tidak ada jalur produksi.
+
+**Keamanan.** Envelope hanya memformat; tidak ada URL dari input request. Header
+kredensial berasal dari koneksi tersimpan. Pesan error dibatasi di envelope
+(groq: 120 char, github: `Err` string) sehingga token yang terpantul upstream
+tidak bocor ke klien.
+
+**Bukti.** `crates/server/tests/usage_shaped.rs` (9 test, mock loopback nyata):
+per provider memeriksa header kredensial yang benar (Bearer vs `token` vs
+`x-api-key`), body upstream yang dibentuk, dan bahwa provider tanpa envelope
+(`openai`) tetap di jalur generik tanpa memanggil upstream.
+`cargo test --workspace` 1866 hijau / 0 gagal; `cargo clippy --workspace
+--all-targets` 0 warning; `cargo fmt --all --check` bersih. Crosscheck lama
+tidak berubah: usage-report 900/900, usage 452/452, usage-batch 187/187.
+
+**Batas.** Transport per provider yang punya cache/cooldown/dua-hop di sumber
+(claude 5-menit cache + 429 cooldown, codex dua endpoint, cursor, minimax-code,
+codebuddy, commandcode tiga hop, zed dua hop, deeprelay `Spend` call kedua,
+antigravity/gemini project-id discovery) **belum** dihubungkan — envelope-nya
+sudah ada dan teruji, yang belum adalah orkestrasi state/timing-nya. Claude dan
+codex reset endpoints sudah ada (ADR-133 lama) dan tidak berubah.
+
+## ADR-152 — Orkestrasi usage lengkap + executor `perplexity-web`
+
+**Status:** diterima. Menutup pekerjaan yang ADR-151 tunda dan membuka jalur
+executor web yang benar-benar tidak butuh browser.
+
+### Envelope baru di `usage-report-core`
+
+Enam envelope post-fetch yang sebelumnya hanya punya helper murni:
+
+| Fungsi | Sumber |
+|---|---|
+| `codex_usage::codex_usage_envelope` | `getCodexUsage` setelah satu GET |
+| `cursor_quota::cursor_usage_envelope` + `period_quotas` | `getCursorUsage` setelah 2–3 hop |
+| `codebuddy_quota::codebuddy_usage_envelope` | `getCodeBuddyUsage` |
+| `codebuddy_quota::deepseek_usage_envelope` | `getDeepseekUsage` |
+| `misc_usage::vercel_ai_gateway_usage_envelope` | `getVercelAiGatewayUsage` |
+| `misc_usage::qoder_usage_envelope` | `getQoderUsage` |
+
+`crate::Fetched { ok, status, json }` kini satu tipe bersama; `commandcode_quota`
+memakainya, bukan struct privatnya sendiri.
+
+### Transport: `crates/server/src/usage/`
+
+Satu modul per keluarga handler, semuanya lewat `fetch`/`fetch_resolved` yang
+membaca override tes (`test_hooks::host_usage_url`, pencocokan **prefix** —
+origin diganti, path/query asli dipertahankan supaya mock bisa membedakan hop).
+
+- `claude` — cache 5 menit per token + in-flight dedup + cooldown 429 3 menit,
+  fallback `/v1/settings` → `/v1/organizations/{id}/usage`; state di
+  `AppState::claude_usage_cache`.
+- `codex` — dua endpoint (`url` + `resetCredits*` sudah di route).
+- `cursor` — `GetCurrentPeriodUsage` → (`/auth/usage` hanya bila kosong) →
+  `GetPlanInfo`; header dari `cursor_checksum_core::build_cursor_headers`
+  (kini diport dengan env/clock/uuid sebagai argumen, ADR-008 aturan 5).
+- `minimax` + `minimax-code` — rantai dua URL; lane mcode menandatangani
+  `yy`/`x-signature` (MD5 diimplementasikan lokal: `md-5`/`md5` tidak ada di
+  registry offline dan crates.io tidak terjangkau; diuji terhadap vektor RFC 1321),
+  lalu `coding_plan/remains`.
+- `codebuddy`, `commandcode` (3 hop), `zed`, `deepseek`, `kimi`, `misc`
+  (github/groq/opencode/deeprelay/glm/clinepass/synthetic/vercel/qoder),
+  `ollama` (3 hop), `kiro` (3 endpoint + identitas Kiro), `antigravity`/`gemini-cli`
+  (loadCodeAssist + project id + weekly overlay + cache 3 menit),
+  `opendesign` (workspace resolution + preflight‖balance).
+
+### Gating route
+
+`usage_connection::connection_usage` kini mengikuti `route.js`: OAuth, atau
+provider di `USAGE_APIKEY_PROVIDERS`, atau lease mcode; selain itu
+`{"message":"Usage not available for this connection"}`. OAuth menyegarkan token
+lebih dulu, dan sebuah `message` yang cocok `AUTH_EXPIRED_PATTERNS` memicu satu
+forced refresh + satu retry.
+
+### Executor `perplexity-web` — diport, bukan stub
+
+`perplexity-web` adalah satu-satunya executor web yang **tidak** membutuhkan
+browser atau TLS-impersonation: satu `POST text/event-stream` + cookie sesi.
+Crate baru `perplexity-web-core` memport `parseOpenAIMessages`, `buildQuery`,
+`buildPplxRequestBody`, `cleanResponse` (termasuk regex `<grok:…>` yang
+nama tag penutupnya tidak harus sama), `sessionKey`/cache TTL+LRU, dan state
+machine `extractContent`. `routes/chat/perplexity_web.rs` memegang socket, kedua
+penulis respons (SSE dan non-stream), dan `sessionCache` di
+`AppState::perplexity_sessions`.
+
+### Blocker yang tersisa (spesifik, bukan asumsi)
+
+| Executor | Blocker |
+|---|---|
+| `muse-web`, `chatgpt-web`, `gemini-web` | Playwright + Chromium sungguhan: skor anti-bot bergantung pada `offsetWidth`/`getBoundingClientRect`/`getComputedStyle` dan iframe `contentWindow`; tidak ada di runtime Rust ini |
+| `grok-web` | `wreq-js` (profil TLS `chrome_146`) — Cloudflare Enterprise menolak handshake rustls; tidak ada crate impersonation di registry offline |
+| `deepseek-web` | transport-nya murni `fetch` (bisa diport) tetapi butuh `DeepSeekHashV1` (Keccak SHA3-256 dengan round 0 dilewati) + tiga hop sesi; belum diport — pekerjaan berikutnya, bukan blocker arsitektur |
+
+`web-login` (`/api/providers/web-login`) tetap 501 karena bergantung pada
+lapisan browser yang sama.
+
+### Verifikasi batch ini
+
+- `cargo test -p server --lib usage::` — 19 lulus.
+- `cargo test -p server --test usage_shaped --features test-hooks` — 22 lulus
+  (mock loopback per-hop; claude legacy, cursor 2-hop, commandcode 3-hop, kiro
+  identitas, codebuddy refill/bonus, minimax, codex review/spark, zed, deepseek,
+  glm, synthetic, gate).
+- `cargo test -p usage-report-core --lib` — 100 lulus.
+- `cargo test -p perplexity-web-core` — 7 lulus.
+- `crates/server/src/routes/chat/perplexity_web.rs` — 2 lulus.
+
+### Verifikasi penuh (setelah izin menghapus `target/debug/incremental`)
+
+- `cargo test --workspace --offline` — **1892 lulus / 0 gagal**.
+- `cargo clippy --workspace --all-targets -- -D warnings` — **0 error, 0 warning**.
+- `cargo fmt --all -- --check` — bersih.
+- `cargo test -p server --test route_parity --features test-hooks` — 3 lulus.
+
+Temuan clippy yang diperbaiki: `collapse_spaces` punya dua cabang identik
+(seluruh run spasi memang menjadi satu), contoh `emit_usage_report` mengimpor
+`Fetched` dari modul privat, `needless_borrow` di `kiro`, `redundant_closure` di
+`misc_usage`/`kiro`, `collapsible_if` di `usage_connection`, `useless_conversion`
+di `minimax`.
+
+**Penghapusan artefak:** hanya `rust/target/debug/incremental` (9.1 GB), atas
+izin eksplisit pengguna. Tidak ada `cargo clean`, tidak ada penghapusan lain.
+
+---
+
+## ADR-153 — `web-login` interaktif: CDP menggantikan Playwright, probe identitas diport
+
+**Konteks.** `POST /api/providers/web-login` masih 501 sejak ADR-094/095, dengan
+alasan resmi "memakai Playwright (`chromium.launchPersistentContext`) dan sesi
+browser hidup". Alasan itu tidak lagi berlaku: `browser-cdp-core` sudah
+menggerakkan Chromium sungguhan (ADR batch muse/chatgpt/gemini/grok), dan
+`browser-cdp-core::Browser::launch` sudah menerima `LaunchOptions { headless }`.
+Yang benar-benar belum ada hanyalah dua hal: profil persisten, dan kemampuan
+membaca cookie.
+
+**Keputusan.**
+
+1. **`Browser::launch_with_profile(options, profile_dir)`** — varian baru yang
+   memakai direktori profil tetap alih-alih temp per-PID. Itu satu-satunya beda
+   `launchPersistentContext` yang dibutuhkan login: sesi harus selamat agar
+   login kedua selesai dalam satu poll dan `cf_clearance` tetap hangat.
+2. **`services/web_login.rs`** — port `webLogin.js` apa adanya:
+   `POLL_INTERVAL_MS=1500`, `LOGIN_TIMEOUT_MS=300_000`, `sanitizeProfileName`,
+   `profileDir`, `clearStaleSingletonLocks` (Singleton{Lock,Socket,Cookie}),
+   `sessions`/`busyProfiles`, `startWebLogin`/`cancelWebLogin`,
+   `credentialFrom === "localStorageValue"` (objek JSON `{value}` dibuka),
+   dan `cookieHeader` tersortir nama. Kesiapannya memakai
+   `config-core::web_login_config::is_source_ready`, jadi aturan "opsional tidak
+   menggerbangi, kosong gagal, validator provider terakhir" tetap satu sumber.
+3. **Cookie dibaca lewat `Network.getAllCookies`** pada socket tab, lalu
+   `cookies_from_json`. Filter domain memakai aturan `matchesDomain` sumber
+   (`host === want || host.endsWith("." + want)`), dan header hanya berisi cookie
+   bernilai tidak kosong.
+4. **`services/web_identity.rs`** — enam probe jaringan `webIdentity.js`
+   diport penuh (`deepseek-web`, `chatgpt-web`, `grok-web`, `gemini-web`,
+   `muse-web`, `uc-web`), tiga verdict (`valid`/`invalid`/`unknown`) dengan
+   aturan sumber: transport gagal = `unknown`, hanya 401/403 = `invalid`.
+   Dipakai juga oleh `probe_connection` (Test koneksi) untuk provider
+   web-cookie, seperti `testUtils.js:587`.
+5. **Route** — `POST` memvalidasi lewat tabel config sebelum menyentuh browser
+   (400 bila tidak didukung), membalas 202, dan 500 dengan pesan sumber bila
+   profil sedang dipakai provider lain. `GET ?provider=` melakukan penyimpanan
+   sekali: probe → email → update baris yang cocok email (atau baris tunggal
+   saat email kosong) → hapus duplikat email sama. `DELETE` meneruskan
+   `{cancelled}`.
+
+**Keamanan.**
+
+- Kredensial hasil panen tidak pernah dikirim ke klien; hanya
+  `credentialPreview` (10 karakter pertama + `…`) — persis `route.js`.
+- `sanitizeProfileName` memotong ke `[a-zA-Z0-9_-]` (maks 40) **sebelum**
+  digabung ke path, jadi `../../etc` tidak bisa keluar dari `browser-profiles/`;
+  ada unit test untuk itu.
+- Probe hanya menghubungi origin tetap per provider, tidak pernah URL dari
+  pemanggil — sehingga tidak menambah permukaan SSRF.
+- Override URL untuk tes berada di balik `test-hooks` (non-default), sama
+  seperti seam refresh token.
+
+**Verifikasi.**
+
+- `cargo test -p server -p config-core -p browser-cdp-core --features
+  server/test-hooks` — hijau (294 lib server + 13 wire baru di antaranya).
+- `crates/server/tests/web_login_wire.rs` — 7 tes, upstream di
+  `127.0.0.1:0`: penyimpanan deepseek (email sebagai nama, `tokenSource`
+  localStorage, tidak ada baris kedua saat poll ulang), verdict `invalid`
+  menjadi `status:"error"` tanpa baris, probe tak terjangkau tetap menyimpan
+  (nama provider), login kedua email sama memperbarui baris di tempat,
+  provider tak didukung 400 tanpa browser, GET tanpa sesi 404, DELETE tanpa
+  provider 400.
+- `cargo clippy -p server --all-targets --features test-hooks` — bersih (dua
+  `type_complexity` lama di `usage_shaped.rs` ikut dibereskan).
+- `cargo fmt --check` — bersih.
+
+**Sisa yang disengaja.** `pruneProfileCaches` (pemangkas cache profil) tidak
+diport pada batch ini; profil tumbuh sampai pemangkasnya ditulis. `GET` sesi
+yang `unknown` menyimpan kredensial dengan nama provider — sesuai sumber, yang
+memang tidak menggagalkan login karena probe jaringan gagal.
+
+---
+
+## ADR-154 — `veoaifree-web` dan jalur video `executorDriven` terakhir
+
+**Konteks.** ADR-153 menutup `web-login`, tetapi `videoCore.js` masih punya satu
+cabang yang di Rust menjawab 501: provider yang registry-nya bertanda
+`videoConfig.executorDriven`. Empat provider bertanda itu — `grok-web`,
+`muse-web`, `uc-web`, `veoaifree-web`. Tiga pertama sudah punya executor;
+`veoaifree-web` belum diport sama sekali, dan jalur video-nya masih
+diskualifikasi keras (`if provider != "uc-web" → 501`).
+
+**Keputusan.**
+
+1. **`web-executors-core/src/veoaifree.rs`** — bagian murni
+   `executors/veoaifree-web.js`: `mapAspectRatio`, regex nonce, `mergeSetCookies`,
+   badan form `URLSearchParams`, cek balasan `""/"0"/error`, pemecahan balasan
+   gambar (`url` vs base64), pencarian URL pertama pada balasan poll, serta
+   pemeriksaan artefak (`ftyp`, batas 100 MB, hanya `video/mp4`/octet-stream).
+2. **`routes/chat/veoaifree_web.rs`** — transportnya: satu sesi cookie per run,
+   `GET /` → nonce, lalu `POST admin-ajax.php` untuk submit/poll, lalu unduhan
+   artefak. `generate_image_items` mengembalikan URL apa adanya (sesuai adapter
+   `imageProviders/veoaifree-web.js`, yang meneruskan `{url}`), sedangkan jalur
+   video selalu menginline base64.
+3. **`routes/video_executor.rs`** — port `executeExecutorDrivenVideo`:
+   penguraian body (`image`/`image_url`/`images`/`image_urls`, `seconds` menang
+   atas `duration`), envelope `video.generation` dengan data URL, dan pembungkusan
+   `[provider] …` yang menyaring rahasia lewat `sanitize_secrets`.
+   `videos.rs` sekarang meneruskan **semua** provider `executorDriven` ke modul
+   itu, bukan hanya `uc-web`; fungsi `uc_video` lokal dihapus.
+4. **`media_v1.rs`** — `MediaItem { B64, Url }`, karena satu adapter
+   (`veoaifree-web`) mengembalikan URL dan yang lain base64. URL tidak pernah
+   diunduh server, jadi tidak ada permukaan SSRF baru.
+
+**Keamanan.**
+
+- Unduhan artefak memakai klien **tanpa follow-redirect** dan memeriksa setiap
+  hop: wajib HTTPS + `ssrf_guard_core::assert_public_url`. Ini menutup celah
+  yang akan muncul kalau redirect diikuti otomatis, karena tujuan redirect adalah
+  masukan dari provider, bukan dari pemanggil.
+- Content-Type, batas 100 MB dan kotak `ftyp` diperiksa sebelum byte diterima,
+  sehingga halaman HTML error tidak bisa lolos sebagai "video".
+- Pesan galat provider disaring `sanitize_secrets` sebelum dikirim ke klien.
+- Seam tes (`chat_host_override`, kelonggaran loopback pada cek artefak, dan
+  `pause` yang dipersingkat) semuanya di balik `test-hooks`, fitur non-default.
+
+**Verifikasi.**
+
+- `cargo test -p server --features test-hooks` — hijau; 9 tes wire baru di
+  `crates/server/tests/veoaifree_web.rs` (nonce → AJAX → poll → artefak, balasan
+  gambar base64, artefak bukan-MP4 ditolak, tipe salah ditolak, status 404
+  diulang lalu gagal bersih, balasan ber-"error" gagal, nonce hilang berhenti
+  sebelum AJAX, prompt kosong 400, dan seluruh rute `/v1/videos/generations`
+  mengembalikan `video.generation` berisi data URL).
+- `cargo test -p web-executors-core` — 140 lulus (10 baru).
+- `cargo clippy -p server -p web-executors-core --all-targets --features
+  test-hooks` — 0 warning. `cargo fmt --check` bersih.
+
+**Temuan saat menulis tes.** Tes wire pertama sempat menembak internet
+sungguhan: transport veoaifree belum membaca seam `chat_host_url`, sehingga
+`https://veoaifree.com` asli dihubungi dan balasannya 404 Apache yang lalu
+di-"base64"-kan. Seam ditambahkan dan tes kini hanya menghubungi loopback.
+
+---
+
+## ADR-155 — Batas RAM Chromium: group-kill, flag hemat, dan saklar mati
+
+**Konteks.** Pengguna melaporkan RAM membengkak saat lane browser berjalan, lalu
+menetapkan batasan: **jangan jalankan/meluncurkan/tes CDP atau Chromium sama
+sekali**, kode CDP tetap disimpan dan tidak boleh dirusak, port mengikuti sumber
+apa adanya, dan verifikasi hanya lewat pemeriksaan non-browser.
+
+**Dua sebab pembengkakan, keduanya nyata di kode:**
+
+1. **Teardown hanya membunuh anak langsung.** `Browser::shutdown`/`Drop` memanggil
+   `Child::kill` pada proses `chrome` yang di-spawn. Chromium menaruh renderer,
+   GPU, zygote, dan utility sebagai proses **terpisah**; mereka tidak ikut mati
+   dan tetap memegang seluruh memori yang dipetakan.
+2. **Tidak ada batas ukuran.** Satu browser headless stok memarkir 300–600 MB
+   sebelum navigasi pertama, dan setiap sesi login membuka browser baru.
+
+**Keputusan.**
+
+1. **Group-kill.** Browser di-spawn dengan `process_group(0)` (unix), lalu
+   `reap()` mengirim SIGTERM ke seluruh grup, `kill(child)` sebagai cadangan,
+   `wait()` untuk reap, dan SIGKILL ke grup sebagai eskalasi terakhir. Ini
+   menutup kebocoran proses, bukan sekadar memindahkannya.
+2. **Flag hemat** (`LEAN_FLAGS`): `--disable-gpu`, `--in-process-gpu`,
+   `--renderer-process-limit=1`, `--disable-back-forward-cache`,
+   `--disable-accelerated-2d-canvas`, `--js-flags=--max-old-space-size=256`,
+   `--disk-cache-size=32MiB`, `--disable-dev-shm-usage`,
+   `--disable-background-networking`. `--single-process` **sengaja tidak**
+   dipakai: satu renderer yang crash akan menjatuhkan seluruh browser.
+3. **Saklar `FIVEROUTER_BROWSER=off` (atau `NINEROUTER_BROWSER=off` upstream)** — `browsers_enabled()` /
+   `browser_unavailable()` menjadi satu pintu yang dibaca **semua** lane
+   (`chatgpt`, `gemini`, `grok`, `muse`, `web-login`) sebelum menyentuh browser.
+   Tidak ada satu pun lane yang bisa memulai Chromium tanpa melewatinya.
+   Nilai mati: `off`/`0`/`false`/`no`/`disabled` (case-insensitive).
+4. **`pruneProfileCaches` disambungkan.** Port-nya sudah ada dan lolos
+   crosscheck 21/21 sejak ADR-094/095, tetapi tidak pernah dipanggil. Kini
+   `run_login` memangkas cache profil setelah browser ditutup, seperti blok
+   `finally` sumber, dan mencatat byte yang dibebaskan.
+5. **Tes live CDP menghormati saklar yang sama.** `live_dom.rs` melewati tes
+   ketika `FIVEROUTER_BROWSER=off` (atau `NINEROUTER_BROWSER=off` upstream), sehingga `cargo test` di laptop tidak
+   meluncurkan browser kecuali diminta.
+
+**Batas kejujuran verifikasi — baca ini sebelum mengklaim parity.**
+
+- Yang **terverifikasi**: kompilasi (`cargo check`), `cargo fmt --check`,
+  `cargo clippy --workspace --all-targets` (0 warning), seluruh tes non-browser
+  (lihat ADR-156), dan pemetaan nilai saklar (unit test murni).
+- Yang **belum terverifikasi runtime**: `process_group`/`kill_group` benar-benar
+  mematikan renderer, flag `LEAN_FLAGS` benar-benar menurunkan RSS, dan siklus
+  login→prune benar-benar mengecilkan direktori profil. Semua itu hanya bisa
+  dibuktikan dengan menjalankan Chromium, yang **dilarang** pada pekerjaan ini.
+  Perilakunya diport dari semantik `kill(2)` dan dokumentasi flag Chromium, bukan
+  dari pengukuran.
+
+---
+
+## ADR-156 — Crosscheck `veoaifree` dan verifikasi akhir tanpa browser
+
+**Crosscheck baru.** `tests/compat/veoaifree-crosscheck.mjs` +
+`web-executors-core/examples/emit_veoaifree.rs` mengadu sepuluh helper murni
+terhadap sumber: `mapAspectRatio`, regex nonce, `mergeSetCookies`, badan form
+`URLSearchParams`, cek balasan, pemecahan gambar, URL pertama pada poll, kotak
+`ftyp`, dan izin content-type. **45/45 cocok.** Harness menyalin berkas sumber
+dengan blok `export { … }` yang menambahkan pembungkus tipis untuk helper privat;
+transport tidak diuji di sini.
+
+**Dua bug port yang ditemukan crosscheck ini** (bukan ditemukan oleh unit test
+yang saya tulis sendiri):
+
+1. `extract_nonce` menerima `"nonce":"abcdEF"` sebagai `"abcd"`. Regex sumber
+   `"nonce":"([a-f0-9]+)"` mensyaratkan **tanda kutip penutup**, jadi kasus itu
+   sebenarnya **tidak cocok** dan sumber mengembalikan `null`. Port sekarang
+   memeriksa kutip penutup, dan juga memindai maju seperti `String.match` tanpa
+   flag `/g` (kemunculan yang gagal tidak menghentikan pencarian).
+2. Awalnya harness membandingkan nilai balik `mergeSetCookies`, padahal fungsi
+   itu **memutasi** konteks dan mengembalikan `undefined`. Yang dibandingkan
+   sekarang adalah `context.cookieHeader` setelah panggilan.
+
+**Verifikasi yang dijalankan (semuanya non-browser, `FIVEROUTER_BROWSER=off` (atau `NINEROUTER_BROWSER=off` upstream)):**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **137 suite ok, 0 gagal**; 0 proses `chrom` |
+| `cargo clippy --workspace --all-targets` | 0 warning |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/veoaifree-crosscheck.mjs` | 45/45 |
+| `node tests/compat/browser-profile-cache-crosscheck.mjs` | 21/21 |
+| `node tests/compat/web-tools-crosscheck.mjs` | 72/72 |
+| `node tests/compat/grok-web-crosscheck.mjs` | 48/48 |
+| `node tests/compat/uc-web-crosscheck.mjs` | 28/28 |
+
+**Verifikasi yang sengaja TIDAK dijalankan**, sesuai batasan pengguna:
+
+- Seluruh tes live CDP (`browser-cdp-core/tests/live_dom.rs`) — dilewati, bukan
+  dijalankan. Tidak ada Chromium yang diluncurkan, dibuktikan dengan hitungan
+  proses = 0 setelah suite.
+- Bukti runtime bahwa group-kill mematikan renderer/GPU/zygote, bahwa
+  `LEAN_FLAGS` menurunkan RSS, dan bahwa siklus login→prune mengecilkan direktori
+  profil. Ketiganya **belum teruji**, hanya diport dari semantik `kill(2)`,
+  dokumentasi flag Chromium, dan perilaku sumber. Jangan mengklaimnya terverifikasi.
+
+**Blocker yang tersisa (bukan pekerjaan yang terlewat):**
+
+- **SPA frontend (Track B)** — proyek terpisah; dashboard masih dari Next.js.
+- **MITM proxy manager** — proses helper terpisah; dua route menjawab 501 dengan
+  `code: "mitm_manager_unavailable"` yang eksplisit, bukan stub diam-diam.
+- **Proxy login Xiaomi** — middleware lalu lintas browser, bukan endpoint backend.
+- **Verifikasi tanda tangan SAML** — menolak (`saml_signature_verification_unavailable`)
+  daripada memverifikasi palsu.
+- **Launcher/tray Node** (`cli/cli.js`) — paket terpisah.
+
+## ADR-157 — Front door menyajikan SPA `web/dist` + boot data (Track B, batch 1)
+
+**Konteks.** Track B (`web/` di worktree `stoic-kare-976d43`) sudah punya build Vite
+yang berjalan dengan dev server/preview, tapi kontrak "siapa yang menyajikan
+`index.html` produksi" belum ditetapkan. `web/BOOT_DATA_DESIGN.md` §2 sudah
+memutuskan bentuknya (build statis + server menyisipkan skrip boot), §5b menandai
+kontrak HTTP 404/auth sebagai belum diputuskan. Batch ini mengimplementasikan
+bagian yang **sudah** diputuskan, dan tidak memutuskan yang sengaja dibiarkan.
+
+**Keputusan.**
+
+1. `server::spa` dipasang sebagai **fallback router** (`app::router`), bukan route.
+   Guard berjalan lebih dulu, jadi SPA hanya melihat request yang sudah diizinkan:
+   `/` tetap 302 → `/dashboard`, `/dashboard` tanpa sesi tetap 302 → `/login`.
+2. `index.html` **tidak** ditulis ulang. Skrip boot disisipkan tepat sebelum
+   `</head>`, sesudah fallback build (`window.__9R_BOOT__||{}`), sehingga urutannya
+   `fallback → nilai nyata → entry module` dan tidak ada kedip loading.
+3. Nilai boot:
+   - `machineId` = `AppState::machine_id()` = `sha256(raw + salt)[..16]`, algoritma
+     yang sama dengan `src/shared/utils/machineId.js`. Diverifikasi byte-exact
+     terhadap `python3 hashlib` untuk `DATA_DIR` sementara yang sama.
+   - `cloudUrl` = `NEXT_PUBLIC_CLOUD_URL`, satu-satunya literal build-time yang
+     masih dibaca graf klien; `vite.config.js` sudah mengarahkan
+     `process.env.NEXT_PUBLIC_CLOUD_URL` ke `(globalThis.__9R_ENV__||{}).cloudUrl`.
+   - Keduanya di-escape `serde_json`, jadi salt berisi `"` atau `</script>` tidak
+     bisa keluar dari tag.
+4. `SPA_DIR` (default `web/dist`) dibaca **sekali** di `main`, bukan di
+   `AppState::new` — ADR-148 melarang konstruktor membaca environment. Tidak ada
+   `web/dist` → `spa = None`, semua path halaman 404, API tidak berubah.
+5. **Tanpa `tower-http::ServeDir`.** File set-nya kecil dan tetap, dan satu-satunya
+   bagian dinamis adalah skrip boot; `ServeDir` akan menambah `mime_guess` (tidak
+   ada di cache offline mesin ini) untuk hal yang tabel ekstensi lokal sudah
+   tangani, dan tidak punya hook injeksi. `spa.rs` adalah hal yang lebih kecil yang
+   melakukan tugasnya.
+6. Keamanan: `resolve()` hanya mengikuti `Component::Normal` (menolak `..`, akar,
+   dan NUL) dan menolak `%2e` alih-alih men-decode — semua nama di `web/dist` ASCII
+   polos, jadi nama ber-encode tidak pernah aset nyata. Cache: `/assets/*`
+   immutable (ber-hash konten), sisanya `no-cache`.
+
+**Verifikasi.** `cargo test --workspace --offline` → **137 suite, 2134 lulus, 0
+gagal**; `cargo clippy -p server --all-targets -D warnings` bersih; `cargo fmt`
+bersih; `route_parity` (3 test) tetap hijau. End-to-end dengan binary nyata,
+`SPA_DIR` menunjuk ke `web/dist` worktree, `DATA_DIR` sementara, `PORT` bebas:
+
+| Permintaan | Hasil |
+|---|---|
+| `GET /` | `302 → /dashboard` (guard) |
+| `GET /dashboard` tanpa sesi | `302 → /login` (guard) |
+| `GET /landing` | `200`, skrip boot berisi `machineId` + `cloudUrl` |
+| `GET /dashboard/usage`, `/dashboard/cli-tools/claude` | `200` shell + boot |
+| `GET /assets/index-*.js` (2,0 MB) | `200`, `text/javascript`, `immutable` |
+| `GET /_next/static/media/*.woff2` | `200`, `font/woff2` |
+| `GET /manifest.webmanifest` | `200`, `application/json` |
+| `GET /assets/nope.js` | `404` (tidak jatuh ke shell) |
+| `GET /../Cargo.toml` (`--path-as-is`) | `404` |
+| `GET /api/health` | `200 {"ok":true}` |
+
+Tidak ada Chromium yang diluncurkan; `FIVEROUTER_BROWSER=off` (atau `NINEROUTER_BROWSER=off` upstream); proses `chrome`
+yang ada di mesin ber-PPID `cinnamon` (desktop pengguna), bukan anak binary Rust.
+
+**Belum — dan bukan keputusan batch ini.**
+
+- Kontrak HTTP 404 untuk `toolId` tak dikenal dan redirect auth di level transport
+  (`BOOT_DATA_DESIGN.md` §5a/§5b) — masih terbuka persis seperti dulu.
+- Embed aset ke binary (`rust-embed`, Fase B4) — sekarang aset dibaca dari disk
+  saat request; `SPA_DIR` sudah menjadi seam yang membuat embed tinggal mengganti
+  `resolve`/`serve_index`.
+- Capture visual terhadap binary Rust (`capture.mjs --compare`) — butuh browser,
+  jadi **tidak** dijalankan dan bukan bukti parity UI.
+
+## ADR-158 — Rewrite `next.config.mjs` diport; SPA shell hanya untuk route SPA
+
+**Dua bug nyata yang ditemukan dengan menjalankan binary, bukan dengan membaca.**
+
+### 1. `/codex`, `/responses`, `/systemone`, `/v1/v1/*`, `/api/v1/*`, `/api/v1beta/*`
+
+`next.config.mjs` `rewrites()` menjalankan delapan aturan sebelum app router:
+`/v1/v1/:path*` → `/api/v1/:path*`, `/codex/:path*` → `/api/v1/responses`,
+`/responses` → `/api/v1/responses`, `/systemone` → `/api/v1/systemone`,
+`/v1beta/*` → `/api/v1beta/*`, `/v1/*` → `/api/v1/*` (dan dua bentuk tanpa
+path). Port sebelumnya hanya mendaftarkan `/v1/*` dan `/v1beta/*`; akibatnya:
+
+- klien Codex CLI yang mem-POST `/codex/...` menerima **404**;
+- `/responses` dan `/systemone` menerima **404**;
+- `/api/v1/*` (prefix internal yang juga tampil di dokumentasi upstream)
+  menerima **404**.
+
+Semuanya terlihat seperti "route tidak ada", bukan seperti rewrite yang lupa
+diport, karena router Rust memang tidak punya jalur kedua.
+
+**Perbaikan.** Handler yang sama di-mount di setiap prefix yang diekspos oracle
+(`v1::under`, `gemini_v1beta::under`, `media_v1` untuk `/v1beta/models`),
+bukan menambahkan lapisan proxy. Endpoint tag pada usage mengikuti
+**destination** rewrite, bukan path masuk — itu yang dilakukan rewrite di Next
+(`/codex` tercatat sebagai `/v1/responses`).
+
+`/v1/chat/completions` sengaja **tidak** masuk `v1::under`: `chat::router`
+sudah mendaftarkannya, dan dua registrasi metode yang sama pada satu path
+membuat axum panik saat build (ditemukan saat menjalankan binary yang baru
+di-build, bukan saat kompilasi). Prefix lain mendapatkannya lewat
+`chat_under`.
+
+### 2. Fallback SPA menyajikan shell untuk jalur non-SPA
+
+Fallback dulu memakai "tanpa ekstensi" sebagai tanda route klien. Itu salah dua
+arah:
+
+- **terlalu ketat**: `/dashboard/providers/proxy.local` dan
+  `/dashboard/media-providers/image/gemini-2.5-flash` punya titik di segmen
+  terakhir dan **404**, padahal Next menyajikan halaman itu. Ditemukan dengan
+  meminta path ber-titik ke binary nyata.
+- **terlalu longgar**: `/codex` (sebelum diperbaiki di atas) jatuh ke shell —
+  sebuah **200 HTML untuk klien JSON**, lebih buruk daripada 404 karena klien
+  menganggap berhasil.
+
+**Perbaikan.** Daftar prefix eksplisit (`SHELL_PREFIXES = /dashboard, /login,
+/login, /landing, /callback` plus `/`), bukan tebakan dari nama file. Di luar
+daftar itu, path tanpa file adalah 404.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **137 suite, 2136 lulus, 0 gagal** |
+| `cargo test -p server --features test-hooks` | **428 lulus, 0 gagal** |
+| `route_parity` | 3/3 hijau (termasuk scan 176 `route.js`) |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| 248 berkas `web/dist` lewat server | 200/200 |
+| `vite build` | sukses, 953 ms |
+
+Test regresi baru: `spa::tests::dotted_client_routes_get_the_shell`,
+`spa::tests::unknown_non_shell_path_is_404`,
+`v1_extra_routes::{rewrite_aliases_reach_the_chat_pipeline,
+models_are_reachable_on_every_v1_prefix, systemone_is_served_on_both_prefixes}`.
+
+**Masih terbuka, sengaja tidak diputuskan di sini:** kontrak HTTP 404 untuk
+`toolId` tak dikenal dan redirect auth di level transport
+(`web/BOOT_DATA_DESIGN.md` §5a/§5b) — butuh keputusan pemilik, bukan tebakan.
+
+## ADR-159 — Kompresi gzip untuk aset SPA
+
+`next start` mengompresi secara default (`config-shared.js: compress: true`), jadi
+menyajikan `web/dist` apa adanya adalah regresi: bundle utama 2,0 MB dikirim
+mentah untuk setiap muatan dashboard.
+
+**Keputusan.** `spa::compress` memakai `flate2` (sudah di cache crate, tanpa
+dependency baru di luar lockfile) dan hanya untuk tipe teks (`text/*`,
+`application/json`, `application/javascript`, `application/wasm`,
+`image/svg+xml`), hanya bila klien menyebut `gzip` di `Accept-Encoding`, hanya
+bila body ≥ 1 KB, dan hanya bila hasil kompresi **lebih kecil** — kalau tidak,
+byte asli yang dikirim tanpa header `Content-Encoding`. Body yang gagal
+dikompresi juga jatuh ke identity, bukan body terpotong. `Vary: Accept-Encoding`
+dikirim bersama `Content-Encoding`.
+
+**Diukur pada binary nyata:** `assets/index-CJqLLjxU.js` 2.006.765 →
+**477.411** byte (−76%); didekompresi kembali byte-identik ke 2.006.765. CSS
+1.4 KB → 980 B gzip; `woff2` tidak disentuh (sudah terkompresi); manifest 550 B
+tidak dikompresi (di bawah ambang).
+
+Test: `spa::tests::text_assets_are_gzipped_and_round_trip` (dekompresi dan
+bandingkan isi, bukan hanya header), `no_accept_encoding_means_identity`,
+`binary_assets_are_not_gzipped`.
+
+**Catatan lingkungan — sudah tuntas.** Percobaan pertama menjalankan suite
+`--features test-hooks` gagal di tahap **link** dengan `No space left on device`
+(partisi root 126 GB, 0 byte tersisa; `rust/target` 30 GB, `incremental` 5,8 GB).
+Setelah `rust/target/debug/incremental` dihapus dengan izin eksplisit pemilik
+(direktori lain, cache, dan `/tmp/9router-cdp-*` tidak disentuh; 5,6 GB bebas),
+suite diulang: **431 lulus / 0 gagal**, `route_parity` 3/3 hijau, dan verifikasi
+binary nyata (gzip round-trip 2.006.765 byte, alias `/codex`, `/responses`,
+`/systemone`, `/api/v1/models`, `/v1/v1/models`, `/api/v1beta/models`,
+`/v1beta/models`, route ber-titik, 404 non-SPA) semuanya sesuai.
+
+## ADR-160 — Kontrak transport SPA: `toolId` tak dikenal → 404, auth redirect → 307
+
+Dua gap yang ditinggalkan ADR-158 ("kontrak HTTP 404 `toolId`/redirect auth di
+level transport masih terbuka", `web/BOOT_DATA_DESIGN.md` §5a/§5b) diputuskan
+dari oracle, bukan ditebak. Tidak ada perubahan pada `src/` atau `web/`.
+
+### 1. `toolId` tak dikenal → 404 **dengan shell yang sama**
+
+**Bukti.** `src/app/(dashboard)/dashboard/cli-tools/[toolId]/page.js:8` —
+`if (!CLI_TOOLS[toolId]) notFound()` — adalah server component, jadi guard
+berjalan sebelum HTML dikirim dan Next menjawab `404`. Audit terukur
+(`tests/ui-baseline/invalid-toolid-http-contract-audit.md`, sesi valid, sesi
+kosong) menunjukkan `<aside>` tetap **ada** (2) di kedua sisi: route itu berada
+di bawah `src/app/(dashboard)/layout.js`, jadi 404-nya adalah swap segmen **di
+dalam** layout. Karena itu body respons harus tetap `index.html` — dokumen 404
+polos akan menghilangkan sidebar yang dirender klien.
+
+**Keputusan.** `spa::serve` menjawab `404` untuk
+`/dashboard/cli-tools/<id>` yang tidak ada, **sambil** menyajikan shell yang sama
+(`serve_index_with_status`). Aturan pencocokan mengikuti routing Next, bukan
+tebakan string:
+
+- hanya **satu** segmen sisa yang dianggap id: `/dashboard/cli-tools/claude/extra`
+  bukan route `[toolId]`, jadi tetap jalur dashboard biasa (`200` + shell);
+- segmen di-percent-decode seperti Next men-decode param (`%63laude` → `claude`,
+  `claude%2Dcode` → id tak dikenal → `404`).
+
+**Sumber daftar id.** `rust/crates/server/src/cli_tool_ids.rs` **di-generate**
+dari `src/shared/constants/cliTools.js` oleh `tests/compat/gen-cli-tool-ids.mjs`
+(26 id, urutan source). `--check` gagal bila daftar menyimpang, sehingga daftar
+valid tidak pernah ditulis dua kali dengan tangan (keputusan §6.1 audit).
+
+**Parity yang dipertahankan.** `Cache-Control: no-cache` tetap, boot script tetap
+disuntik, guard auth tetap berjalan **sebelum** fallback SPA — urutan yang sama
+dengan middleware Next. Tanpa sesi, `/dashboard/cli-tools/nope` menjawab `307`,
+bukan `404` (`app::tests::auth_redirect_precedes_the_tool_id_404`).
+
+**Batas yang sengaja tidak diperluas.** Path dashboard lain yang tidak cocok
+route mana pun (`/dashboard/does-not-exist`) tetap `200` + shell; Next menjawab
+`404` di sana. Itu bukan kasus `toolId` dan tidak diputuskan di sini.
+
+### 2. Redirect auth → **307**, bukan 302
+
+**Bukti.** `NextResponse.redirect()` default **307** (diverifikasi langsung:
+`node -e "require('next/server').NextResponse.redirect(new URL('/login','http://x/')).status"`
+→ `307`), dan audit mengukur `/dashboard` tanpa cookie → `307 → /login`,
+`/` → `307 → /dashboard`.
+
+**Keputusan.** `guard::redirect` memakai `StatusCode::TEMPORARY_REDIRECT`. 302
+akan membiarkan browser mengubah metode request yang di-redirect menjadi GET;
+307 mempertahankannya, sama seperti Next. Berlaku untuk kedua tujuan
+(`/login`, `/dashboard`).
+
+### 3. Gate `tunnelDashboardAccess` dipindahkan (gap yang ditemukan saat review)
+
+`src/dashboardGuard.js:252-266` memblokir host tunnel/tailscale lebih dulu, dan
+blok itu berjalan **sebelum** shortcut `!requireLogin`. Port Rust sebelumnya
+tidak punya gate ini sama sekali — host tunnel lolos ke dashboard meski
+`tunnelDashboardAccess: false`.
+
+**Keputusan.** `auth_core::is_tunnel_host` mencocokkan host `Host` (bagian host,
+lowercase) dengan `tunnelUrl`/`tailscaleUrl`, dipanggil di cabang `/dashboard`
+**sebelum** `require_login`. Termasuk kasus `requireLogin: false`: host tunnel
+tetap di-redirect (`auth_core::tests::tunnel_host_redirects_even_without_require_login`).
+
+**Bug kedua, ditemukan saat memeriksa diff.** `guard::load_settings` membaca
+baris settings mentah. `mergeWithDefaults` di source membuat
+`tunnelDashboardAccess` default **true**, sedangkan `GuardSettings::from_json`
+memperlakukan key hilang sebagai `false` — baris settings parsial akan mulai
+me-redirect host tunnel yang diizinkan Next. Diperbaiki ke
+`db_repos::settings::get_settings`, jalur yang sama dengan
+`routes::auth`/`gemini_v1beta`.
+
+### Verifikasi (dijalankan setelah ruang disk dipulihkan)
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test -p server --offline --lib` | **321 lulus / 0 gagal** |
+| `cargo test -p server --features test-hooks --offline` | **435 lulus / 0 gagal** |
+| `cargo test --workspace --offline` | **2144 lulus / 0 gagal** |
+| `cargo clippy --workspace --all-targets --offline -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/gen-cli-tool-ids.mjs --check` | `ok 26 cli tool ids match cliTools.js` |
+| `cargo test -p auth-core --offline` | 28 lulus / 0 gagal |
+
+Test regresi baru: `spa::tests::unknown_cli_tool_id_is_404_with_the_shell`,
+`known_cli_tool_ids_are_200`, `cli_tool_id_matching_matches_next_routing`,
+`app::tests::auth_redirect_precedes_the_tool_id_404` (status 307),
+`app::tests::dashboard_redirects_to_login` (sekarang menegaskan 307),
+`auth_core::tests::tunnel_host_redirects_even_without_require_login`.
+
+**Belum:** verifikasi browser terhadap binary Rust. Sesi ini **tidak** menjalankan
+CDP/Playwright/Chromium, jadi UI parity tetap **belum terbukti** — bukan gagal.
+Aset juga masih dibaca dari disk (`SPA_DIR`), bukan `rust-embed`; embedding bukan
+blocker.
+
+**Catatan lingkungan.** Partisi root sempat menjadi 0 byte sehingga build gagal
+(`ENOSPC`) dan dokumentasi tertunda. Dengan izin eksplisit pemilik, hanya
+`rust/target/debug/build` (28 GB, terukur) dihapus; `rust/target/debug/incremental`,
+cache, worktree, cache browser, dan file pengguna tidak disentuh. Ruang bebas
+naik ke 26 GB dan verifikasi di atas dijalankan setelahnya.
+
+## ADR-161 — Route dashboard tak dikenal → 404 (tabel rute di-generate)
+
+ADR-160 mencatat satu sisa yang disengaja: `/dashboard/does-not-exist` di Rust
+`200` + shell, sedangkan Next `404`. ADR ini menutupnya, dan sekaligus menutup
+cabang 404 subresource yang ikut terbaca saat memeriksa `base-server.js`.
+
+### Bukti
+
+App Router tidak punya `not-found.js` **dan** tidak punya catch-all
+(`find src/app -name "not-found.js"` → kosong; 28 `page.js`). Jadi path yang
+tidak cocok route mana pun jatuh ke 404 bawaan. Diukur di audit
+`tests/ui-baseline/invalid-toolid-http-contract-audit.md`:
+`/dashboard/does-not-exist` → `404` di Next, `<aside>` **0** (di luar layout
+dashboard, karena tidak ada segmen dashboard yang cocok), `<title>` tiga.
+
+Himpunan rute yang benar diambil dari oracle, bukan dari satu contoh:
+`src/app/**/page.js` (28 halaman), dan `.next/app-path-routes-manifest.json`
+hasil build Next yang ada di repo mengonfirmasi daftar yang sama.
+
+### Keputusan
+
+1. **Tabel rute di-generate.** `rust/crates/server/src/spa_routes.rs` dihasilkan
+   `tests/compat/gen-spa-routes.mjs` dari `src/app/**/page.js`: route group
+   `(dashboard)` tidak menyumbang segmen, `[param]` menjadi `*`. `--check` gagal
+   bila daftar menyimpang. Sama seperti `cli_tool_ids.rs` (ADR-160): tidak ada
+   daftar yang ditulis dua kali.
+2. **Pencocokan mengikuti Next.** `spa::matches_route` membandingkan segmen
+   (jumlah segmen sama, `*` cocok dengan satu segmen) setelah percent-decode,
+   dan menormalkan slash akhir serta segmen kosong — `/dashboard/` tetap 200.
+3. **Status.** Cocok rute **dan** bukan `toolId` tak dikenal → `200`; selain itu
+   `404`. Body selalu shell yang sama, karena 404 Next untuk path dashboard
+   adalah swap segmen **di dalam** layout, jadi klien tetap merender markup 404
+   — konsisten dengan kontrak `toolId` (ADR-160), yang tidak diubah.
+4. **Cabang 404 subresource.** `base-server.js` menjawab 404 non-HTML
+   (`sec-fetch-dest` `image`/`font`/`script`/`style`/…) dengan
+   `text/plain "Not Found"` + `Cache-Control: private, no-cache, no-store,
+   max-age=0, must-revalidate`, bukan halaman. `spa::is_non_html_subresource`
+   memport daftar itu persis; tanpa header (curl, klien non-browser) tetap
+   dokumen. Halaman **valid** dengan `sec-fetch-dest: image` tetap halaman.
+
+Auth guard tetap berjalan sebelum fallback, jadi tanpa sesi semua path ini
+menjawab `307`, bukan `404` (urutan `src/dashboardGuard.js`, ADR-160).
+
+### Verifikasi
+
+Test unit: `spa::tests::unknown_dashboard_path_is_404_with_the_shell`,
+`every_generated_route_is_200` (memakai nilai dinamis yang valid untuk
+`cli-tools/[toolId]`), `non_html_subresource_404_is_plain_text`; dua test lama
+yang mengasumsikan `/dashboard/<apa pun>` selalu 200 diperbaiki —
+`dotted_client_routes_get_the_shell` kini memakai route yang benar-benar ada,
+dan `/dashboard/profiles/a.b.c` (tidak ada route `profiles`) ditegaskan 404.
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test -p server --offline --lib spa::` | **19 lulus / 0 gagal** |
+| `cargo test -p server --features test-hooks --offline` | **438 lulus / 0 gagal** |
+| `cargo test --workspace --offline` | **2147 lulus / 0 gagal** |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/gen-spa-routes.mjs --check` | `ok 28 routes match src/app` |
+| `node tests/compat/gen-cli-tool-ids.mjs --check` | `ok 26 cli tool ids match cliTools.js` |
+
+**Verifikasi binary nyata** (`target/debug/server`, `SPA_DIR=web/dist`, DB
+sementara di `/tmp`, sesi login nyata): 29 route halaman dari manifest Next →
+semua `200`; `/dashboard/does-not-exist`, `/dashboard/settings`,
+`/dashboard/media-providers`, `/dashboard/usage/x`,
+`/dashboard/cli-tools/claude/x`, `/dashboard/profiles/a.b.c` → `404` dengan
+shell + boot; `sec-fetch-dest: image|font|script` → `text/plain "Not Found"` +
+cache header; `document` dan tanpa header → shell; aset ber-hash `200` + gzip
+(`Content-Encoding: gzip`, `Vary: Accept-Encoding`); traversal `404`; aset hilang
+`404`; `/api/health` dan `/api/version` tetap `200`; tanpa sesi `/` → `307
+/dashboard`, `/dashboard*` → `307 /login`.
+
+**Belum:** capture visual dengan browser. Sesi ini tidak menjalankan
+CDP/Playwright/Chromium, jadi UI parity **belum terbukti** — bukan gagal.
+Satu perilaku Next yang **tidak** diport: 405 `Allow: GET, HEAD` untuk non-GET
+pada halaman statis. Diukur di binary, `POST /dashboard/usage` (dengan sesi)
+menjawab `200`. Rute dashboard saat ini semuanya dinamis, jadi cabang 405 Next
+tidak tercapai di sana; dicatat sebagai gap terpisah, bukan ditebak.
+## ADR-162 — Verifikasi UI fungsional SPA: 28 route dirender, state berdata diuji
+
+**Konteks.** ADR-157…161 menutup transport (penyajian `web/dist`, rewrite prefix,
+gzip, `toolId`→404, auth→307, tabel rute →404), tetapi semuanya ditutup dengan
+catatan yang sama: "UI parity belum terbukti — tidak ada verifikasi browser".
+Sesi ini menjalankan verifikasi fungsional terhadap aset SPA yang ada, dengan
+batas yang eksplisit di bawah.
+
+### Apa yang benar-benar dijalankan
+
+| Aspek | Metode | Hasil |
+|---|---|---|
+| 28 route halaman | dirender di browser bawaan Claude Desktop (Chromium), dev/preview SPA dengan `/api` diproksi | semua route merender; **0** halaman blank, **0** error render |
+| State berdata | DB **sementara** (bukan `~/.9router`) + data sintetis | koneksi provider, status `active`/`error`, form edit, provider tak dikenal, combo sintetis, usage, console-log |
+| Perubahan kode | — | **tidak ada** perubahan `rust/`, `src/`, atau `web/` |
+| Git | — | **tidak ada** operasi Git |
+| Next asli | port 20128 | tidak disentuh |
+
+**Tidak** dilakukan: screenshot, diff pixel, capture DOM/API/style/title per
+state. Jadi metrik 8.1-7 (`differing: 0` dari `capture.mjs --compare`) **tidak**
+berubah dan **tidak** boleh dianggap terpenuhi oleh ADR ini.
+
+### Status akibat ADR ini
+
+- Klaim "SPA merender tanpa error di semua route" kini **terbukti** untuk
+  dev/preview SPA — bukan untuk binary Rust, dan bukan pixel-parity.
+- Klaim "state berdata tidak blank/error" **terbukti** untuk state sintetis yang
+  diuji; bukan untuk data pengguna nyata.
+- Sisa yang tetap **belum terbukti**: seluruh §10.5 (pixel diff, DOM ternormalisasi,
+  daftar request API, title/favicon, computed style, font face), OAuth sungguhan,
+  pemanggilan provider nyata, dan semua variasi state yang tidak termasuk daftar
+  di atas.
+
+### Batas kejujuran
+
+Bukti sesi ini adalah "UI merender dan state berdata tidak pecah". Ia **bukan**
+bukti parity visual dan **bukan** bukti kesetaraan perilaku. Menyebutnya parity
+akan melebih-lebihkan; yang benar: verifikasi fungsional lolos, parity visual
+masih terbuka.
+
+## ADR-163 — Non-GET pada halaman prerender: `405 Allow: GET, HEAD`
+
+**Konteks.** ADR-161 menutup 404 untuk path tak dikenal, lalu mencatat satu gap
+terbuka: Next menjawab `405 Allow: GET, HEAD` untuk non-GET pada halaman statis,
+Rust menjawab `200`. Ada di git status sebagai pekerjaan yang belum diport.
+
+### Oracle diukur, bukan diasumsikan
+
+`next start` (`npx next start`, `DATA_DIR` di `/tmp`, port 20991, build `.next`
+yang ada di repo) diuji dengan sesi login nyata:
+
+| Request | Hasil |
+|---|---|
+| `POST /login`, `/landing`, `/callback`, `/dashboard`, `/dashboard/usage`, `/dashboard/settings/pricing`, `/dashboard/media-providers/web` | `405`, **dua** header `Allow` (`GET`, `HEAD`), body `Method Not Allowed` (18 byte) |
+| `POST /dashboard/providers/claude`, `/dashboard/cli-tools/claude`, `/dashboard/console-log`, `/dashboard/media-providers/combo/x` | `200` — rute dinamis dirender per request |
+| `POST /dashboard/does-not-exist`, `/dashboard/cli-tools/nope` | `404` (bukan `405`) |
+| `PUT`/`DELETE`/`PATCH`/`OPTIONS` pada halaman prerender | `405`, `Allow` sama |
+| `HEAD /login` | `200` |
+| Tanpa sesi: `POST /login` | `405` sebelum redirect auth |
+
+Himpunan prerender cocok persis dengan `.next/prerender-manifest.json`
+(21 route statis dari 27 halaman; 6 sisanya = 4 rute ber-param dinamis +
+`console-log` (`force-dynamic`) + root `/` yang di-redirect layout).
+
+### Keputusan
+
+1. **Tabel kedua, bukan daftar tangan.** `spa_routes.rs` kini juga memuat
+   `PRERENDERED_ROUTES`, dihasilkan `gen-spa-routes.mjs` dari `src/app` yang
+   sama: semua route terkecuali segmen `*`, root `/`, dan halaman yang menulis
+   `export const dynamic` / `export const revalidate`. Halaman yang memakai
+   `useSearchParams` tetap statis (Next membungkusnya dengan `Suspense`), jadi
+   ia tidak dikecualikan — diukur dari manifest, bukan dari tebakan.
+2. **`spa::serve` menerima `Method`** dan menjawab `405` hanya bila: path cocok
+   route, bukan 404, bukan `GET`/`HEAD`, dan route itu ada di
+   `PRERENDERED_ROUTES`. Dua header `Allow` dikirim **terpisah** (`append`),
+   meniru Next, bukan satu nilai gabungan.
+3. **`Cache-Control` 404 disamakan** dengan Next (`private, no-cache, no-store,
+   max-age=0, must-revalidate`) — terukur pada Next dan sebelumnya berbeda di
+   Rust.
+4. **Divergensi sengaja, bukan lupa:** Next mengirim `s-maxage=31536000` untuk
+   halaman 200 statis karena body-nya artefak build. Body Rust membawa
+   `machineId` proses yang sedang berjalan; cache bersama akan memberi id mesin
+   satu host ke browser host lain. Rust tetap `no-cache`. Dicatat di kode.
+5. **Tidak diport (gap terpisah):** trailing slash (`/dashboard/` → `308
+   /dashboard`) terjadi di Next **sebelum** middleware auth — termasuk untuk
+   request tanpa sesi. Menirunya berarti memindahkan redirect di depan guard;
+   itu perubahan urutan yang menyentuh keamanan, jadi tidak dikerjakan diam-diam
+   di ADR ini. Non-GET pada `/_next/static/*` di Next = `500` (bug Next), tidak
+   ditiru.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test -p server --offline --lib spa::` | **21 lulus / 0 gagal** |
+| `cargo test -p server --features test-hooks --offline` | **440 lulus / 0 gagal** |
+| `cargo test --workspace --offline` | **2149 lulus / 0 gagal** |
+| `cargo clippy -p server --all-targets --offline -- -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/gen-spa-routes.mjs --check` | `ok 28 routes match src/app` |
+
+Test baru: `prerendered_page_rejects_non_get` (5 method × 4 route + GET/HEAD
+positif), `dynamic_and_unknown_routes_are_not_405` (pasangan negatif), dan
+`unknown_cli_tool_id_is_404_with_the_shell` diperluas untuk header cache 404.
+
+**Verifikasi binary nyata** (`target/debug/server`, `SPA_DIR=web/dist` worktree,
+`DATA_DIR=/tmp`, sesi login nyata, port 20993): `/login`, `/landing`,
+`/callback`, `/dashboard`, `/dashboard/usage`, `/dashboard/settings/pricing`
+→ `405` + dua `Allow` + body `Method Not Allowed`; `/dashboard/providers/claude`,
+`/dashboard/cli-tools/claude`, `/dashboard/console-log` → `200`;
+`/dashboard/cli-tools/nope`, `/dashboard/does-not-exist` → `404` tanpa `Allow`;
+`GET /login` → `200`; `HEAD /login` → `200`; tanpa sesi `POST /login` → `405`;
+`Cache-Control` 404 = `private, no-cache, no-store, max-age=0, must-revalidate`.
+
+**Belum:** trailing-slash `308` (butuh reorder guard, lihat keputusan 5), dan
+capture visual — UI parity tetap belum terbukti (ADR-162).
+## ADR-164 — Tiga util dashboard pindah ke Rust: `selectableModels`, `providerIcon`, `providerModelsFetcher`
+
+**Konteks.** MAP §3 mencatat tiga modul `src/shared/utils/*` sebagai *pending*
+tanpa padanan Rust: `selectableModels.js` (411 LOC), `providerIcon.js` (51),
+`providerModelsFetcher.js` (30). Ketiganya disebut satu baris bersama
+`selectableModels`, jadi statusnya tidak pernah dipisah.
+
+### Pemakaian yang benar-benar ditemukan
+
+| Modul | Pemakai | Sifat |
+|---|---|---|
+| `selectableModels` | `ModelSelectModal.js` (`NO_AUTH_PROVIDER_IDS`, `LIVE_CATALOG_PROVIDERS`, `liveModelCaps`), `GenericCliToolCard.js` (`buildModelGroups`, `collectModelValues`, `LIVE_CATALOG_PROVIDERS`) | client-only |
+| `providerIcon` | `Header.js`, `ProviderIcon.js`, `providers/page.js`, `providers/[id]/page.js`, `DefaultToolCard.js`, `ProviderTopology.js` | client-only |
+| `providerModelsFetcher` | `providers/[id]/page.js` (`fetchSuggestedModels`) | client-only |
+
+Tidak satu pun dipakai `src/app/api/**`, `src/sse/**`, `src/lib/**`, atau
+`open-sse/**` — semuanya UI. Batch ini tetap dikerjakan karena presedennya sudah
+ada (`pi-models-core`, `proxy-pool-selection-core`, `bulk-add-core` adalah util
+client yang diport untuk kesetaraan perilaku), bukan karena server membutuhkannya.
+
+### Aman dalam satu batch?
+
+Ya: tiga modul tidak saling mengimpor, dan `selectableModels` hanya butuh
+`providerIcon`/`providerModelsFetcher` bila ia memakainya — ia tidak. Yang
+**tidak** bisa dipisah adalah `selectableModels` dari dependensinya yang sudah
+ada: `utils-core::connection_status`, `provider-registry` (`ui`, `ui_tables`),
+`provider-models-core`, `provider-custom-models-core` (`apply_qoder_model_names`).
+Semuanya sudah diport sebelumnya, jadi tiga crate baru ditambah tanpa crate baru
+selain dirinya.
+
+### Keputusan per modul
+
+1. **`selectable-models-core`** — `build_model_groups` (input `BuildInput`,
+   output `serde_json::Map` agar urutan provider bertahan lewat JSON),
+   `collect_model_values`, `live_model_caps`, plus tiga konstanta
+   (`provider_order`, `no_auth_provider_ids`, `LIVE_CATALOG_PROVIDERS`).
+2. **`provider-icon-core`** — `IconResolver` membawa set `failed_ids` yang di
+   JS hidup di module scope. Satu resolver = satu sesi halaman; proses Rust jauh
+   lebih panjang umurnya, jadi set global akan mengingat miss selamanya.
+3. **`suggested-models-core`** — `SuggestedModelsCache::plan` / `accept` /
+   `accept_failure` sebagai seam untuk `fetch` dan `Date.now()`, supaya kebijakan
+   cache (TTL 10 menit, key = URL saja, kegagalan tidak di-cache) teruji tanpa
+   jaringan atau jam nyata.
+
+### Yang ditemukan crosscheck, bukan ditebak
+
+Dua kesalahan nyata di draf pertama, keduanya diperbaiki **karena** crosscheck
+JS, bukan karena unit test Rust:
+
+1. **`"kind": null` hilang.** JS menulis `kind: getModelKind(m)` — key-nya ada
+   dengan nilai `null` untuk model tanpa `kind`/`type` (`JSON.stringify` hanya
+   membuang `undefined`). Draf menghilangkan key sepenuhnya → 14 dari 22 kasus
+   gagal. Diperbaiki dengan `KindField::{Absent, Value}`, karena tiga bentuk row
+   memang berbeda: `kind: getModelKind(m)` (null mungkin), dan `kind` tanpa
+   field sama sekali pada row alias/custom.
+2. **`{ url: 5, type: "openai" }` ditolak, JS mengirimnya.** `new
+   URLSearchParams({url, type})` menjalankan `String()`, jadi `url=5` benar-benar
+   diminta; `{ url: "" }` justru ditolak guard. Draf memperlakukan non-string
+   sebagai absent. Diperbaiki: `Fetcher` menyimpan `Value` mentah, guard memakai
+   truthiness JS, dan query memakai `String()`.
+
+Unit test Rust saya sendiri **tidak** menangkap keduanya — itu sebabnya ketiga
+crosscheck menulis ulang kasus yang sama terhadap JS asli.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `node tests/compat/selectable-models-crosscheck.mjs` | **61/61** |
+| `node tests/compat/provider-icon-crosscheck.mjs` | **61/61** |
+| `node tests/compat/suggested-models-crosscheck.mjs` | **27/27** |
+| `cargo test -p selectable-models-core -p suggested-models-core -p provider-icon-core` | **24 lulus / 0 gagal** |
+| `cargo clippy` (3 crate, `--all-targets -D warnings`) | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `cargo test --workspace --offline` | **2173 lulus / 0 gagal** (sebelumnya 2149) |
+| `npx vitest run` (3 unit yang menyentuh modul ini) | **33 lulus** — JS sumber tidak berubah |
+
+Crosscheck `selectable-models` memutar 22 kasus `buildModelGroups` yang mencakup
+seluruh unit vitest yang ada (no-auth, alias, custom, disabled, live catalog,
+commandcode, zed, deaktivasi) ditambah cabang yang unit itu tidak sentuh
+(compatible node placeholder, `enabledModels`, fallback `image`, kind tak dikenal,
+provider di luar `PROVIDER_ORDER`, `kindFilter` null).
+
+### Deviasi yang disengaja
+
+* `disabledModels`/`modelAliases` dibaca sebagai array. JS akan menyebar string
+  menjadi per-karakter; tak ada pemanggil yang mengirimnya, dan menerimanya akan
+  menyembunyikan respons API yang rusak.
+* Entry non-objek dilewati, bukan dibuat melempar. JS akan melempar pada `m.id`
+  untuk `null`; semua pemanggil mengirim array berbentuk API.
+* `provider-icon-core` tidak mengekspos alias sebagai konstanta yang dapat
+  diubah; tabelnya tetap `&[(&str,&str)]` yang sama dengan sumber.
+
+**Belum:** tiga crate ini belum dipakai oleh route Rust mana pun (tidak ada route
+yang membutuhkannya — semuanya UI). Statusnya: padanan perilaku tersedia dan
+terbukti setara JS, belum terhubung ke binary.
+## ADR-166 — Trailing slash `308`: sebelum guard, tapi hanya aturan slash
+
+**Konteks.** ADR-163 mencatat satu perilaku Next yang tidak diport: trailing
+slash (`/dashboard/` → `308 /dashboard`). ADR-163 menundanya karena di Next
+redirect itu terlihat berjalan **sebelum** middleware auth, dan menirunya tanpa
+bukti bisa melemahkan proteksi. ADR ini mengukur oracle-nya dulu, lalu memilih
+implementasi minimal yang mempertahankan kontrak **dan** tidak mengubah urutan
+auth.
+
+### Oracle, diukur bukan diasumsikan
+
+`next start` (build `.next` di repo, `DATA_DIR` di `/tmp`, port 20991) dan binary
+Rust (`SPA_DIR=web/dist`, `DATA_DIR` di `/tmp`, port 20993), matriks yang sama:
+
+| Request | Next | Arti |
+|---|---|---|
+| `GET /dashboard` tanpa sesi | `307 /login` | guard menang |
+| `GET /dashboard/` tanpa sesi | **`308 /dashboard`** | redirect **sebelum** middleware |
+| `POST /dashboard/` tanpa sesi | `308` | bukan hanya GET |
+| `POST /dashboard` tanpa sesi | `307 /login` | kontrol |
+| `GET /dashboard/` dengan sesi | `308 /dashboard` | sesi tidak mengubah apa pun |
+| `POST /dashboard/` (PUT/DELETE/PATCH/OPTIONS/HEAD) | `308` | setiap method |
+| `GET /dashboard/does-not-exist/` | `308 /dashboard/does-not-exist` | path tak dikenal tetap di-redirect |
+| `GET //dashboard`, `/dashboard///usage//` | `308 /dashboard`, `308 /dashboard/usage/` | slash berulang |
+| `GET /` | `307 /dashboard` | guard, bukan 308 |
+
+Bukti bahwa middleware **tidak** berjalan pada request 308: cookie `9r_mimo_login`
+yang kedaluwarsa **dibersihkan** oleh middleware di `GET /login`
+(`Set-Cookie: …Max-Age=0`) tetapi **tidak** di `GET /login/`; respons 308 juga
+tidak membawa `Set-Cookie` maupun header `x-middleware-*`.
+
+Sumber yang tepat (bukan tebakan dari perilaku):
+
+* `lib/load-custom-routes.js`: `trailingSlash: false` menambahkan redirect
+  internal `{ source: '/:path+/', destination: '/:path+', permanent: true,
+  priority: true }`.
+* `server/lib/router-utils/resolve-routes.js`: redirect fs/route dievaluasi
+  **sebelum** entri `middleware` di urutan `calculateRoutes`; slash berulang
+  ditangani lebih dulu lewat `normalizeRepeatedSlashes` (362 baris sebelum
+  middleware).
+* `server/lib/router-server.js`: `PermanentRedirect` menulis `Location`,
+  `Refresh: 0;url=…`, dan body = destination.
+
+### Analisis risiko
+
+1. **Bocor informasi?** Tidak. Tujuan redirect adalah path request itu sendiri
+   dikurangi satu `/`, jadi pemanggil hanya menerima kembali apa yang ia kirim.
+   `/dashboard/` → `/dashboard` bukan jawaban "sesi valid".
+2. **Bypass auth?** Tidak, selama hanya aturan slash yang dijalankan. Redirect
+   mengarah ke path yang **lebih kecil**, tidak pernah ke prefix yang lebih
+   longgar.
+3. **Kredensial pindah tempat?** Tidak. Next menulis ulang query lewat
+   `stringifyQuery`, yang hanya mengubah *spelling* encoding; nilai ter-decode
+   sama. Implementasi Rust mempertahankan query byte-per-byte — parameter dan
+   nilainya identik, hanya tanpa normalisasi encoding (deviasi, lihat bawah).
+
+### Keputusan
+
+1. **Layer terpisah, urutan eksplisit.** `server::url_shape::normalize` dipasang
+   sebagai layer **terluar** (`app.rs`, `.layer()` terakhir = terluar), sehingga
+   berjalan sebelum `guard_middleware` — urutan Next. Guard sendiri tidak
+   dipindah, tidak diubah, dan tetap menjadi satu-satunya yang memutuskan auth.
+2. **Hanya dua aturan slash.** (`a`) slash berulang / backslash →
+   `normalizeRepeatedSlashes`, (`b`) satu trailing slash → buang satu. Keduanya
+   ada di `url-shape-core` dan di-crosscheck terhadap helper Next yang sebenarnya.
+3. **`.`/`..`/`%2e` sengaja TIDAK dinormalisasi.** Ini bukan kelalaian. Di Next,
+   path dinormalisasi sebelum middleware, sehingga
+   `/api/health/../auth/reset-password` mencapai route LOCAL_ONLY (403) dan
+   `/api/auth/x/../../health` lolos sebagai publik (200) — diukur. Meniru itu
+   berarti guard dan router melihat path yang berbeda, yaitu kelas auth bypass.
+   Rust membiarkan path mentah: kedua contoh itu dijawab `404`/`401` (ditolak),
+   bukan dialihkan diam-diam.
+4. **Redirect 308 lengkap**: `Location`, `Refresh: 0;url=…`, body = destination,
+   seperti `router-server.js`.
+5. **Deviasi encoding query, disengaja.** Query diteruskan apa adanya. Next
+   me-reencode-nya (`?q=a+b` → `?q=a%20b`), yang mengubah spelling tetapi bukan
+   nilai. Port re-encoder sempat ditulis lalu **dibuang**: perilakunya hanya bisa
+   ditiru dengan membaca `querystring.stringify` + `formatUrl` secara utuh, dan
+   aturan "raw vs encoded" tidak dapat dipastikan dari probe (beberapa hasil
+   bertentangan dengan pembacaan source). Mempertahankan byte asli selalu aman;
+   re-encoder yang salah bisa mengubah nilai.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `node tests/compat/next-trailing-slash-crosscheck.mjs` | **76/76** — membandingkan langsung dengan `parseRelativeUrl` dan `normalizeRepeatedSlashes` dari paket `next` |
+| `cargo test -p url-shape-core` | 3 lulus / 0 gagal |
+| `cargo test -p server --offline --lib url_shape::` | 6 lulus / 0 gagal |
+| `cargo test -p server --features test-hooks --offline` | 449 lulus / 0 gagal |
+| `cargo test --workspace --offline` | **2185 lulus / 0 gagal** (sebelumnya 2173) |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+
+Regression test urutan (di `app.rs`, memakai router penuh):
+`slash_redirect_precedes_the_auth_redirect` (308 tanpa sesi untuk GET **dan**
+POST, lalu 307 pada path tanpa slash),
+`slash_redirect_preserves_the_query` (API key di query tidak pindah tempat),
+`dot_segments_cannot_retarget_a_local_only_route` (dot segment tidak membuka
+LOCAL_ONLY).
+
+**Verifikasi binary nyata** (Next 20991 vs Rust 20993, matriks yang sama):
+seluruh baris tabel oracle cocok — `OK` untuk `/dashboard/`, `/login/`,
+`/api/keys/`, `/dashboard/nope/`, `//dashboard`, `/dashboard///usage//`, dengan
+dan tanpa sesi. Probe keamanan: `POST /api/auth/reset-password` → `403` di kedua
+server; `/api/auth/reset-password/` dan `//api/auth/reset-password` → `308` lalu
+final `403` setelah diikuti; `/api/auth/../auth/reset-password` → ditolak di
+keduanya.
+
+**Belum:** dot-segment normalization milik Next (keputusan 3 — sengaja tidak
+diport demi keamanan), dan re-encoding query (keputusan 5).
+## ADR-167 — Dua gap runtime: smart combo router dan reset kuota Antigravity
+
+**Konteks.** MAP §3 menandai dua area sebagai *partial* tanpa menyebut apa yang
+hilang. ADR ini mengisi keduanya dengan gap yang **benar-benar mengubah
+perilaku**, bukan sekadar bentuk kode.
+
+### Gap 1 — combo `strategy: "smart"` tidak pernah memanggil router
+
+`open-sse/services/combo.js` menjalankan `resolveSmartChoice` pada strategi
+`smart`: satu evaluasi System One, lalu `orderModelsByChoice`. Rust hanya
+**menempel** model sticky di depan (`chat/combo.rs`), tanpa evaluasi apa pun —
+jadi combo `smart` berperilaku seperti `sticky` dan tidak pernah memilih model
+berdasarkan isi request. Bagi pengguna: pemilihan model per-permintaan hilang
+sepenuhnya pada strategi yang justru menjanjikannya.
+
+Seluruh bagian murni sudah ada di `combo-core::sticky`
+(`extract_prompt_state`, `build_choice_criteria`, `parse_system_one_route_answer`,
+`order_models_by_choice`) dan di-crosscheck sebelumnya. Yang hilang hanya
+orkestrasi.
+
+**Keputusan.**
+
+1. `systemone::evaluate` diekstrak dari route `/systemone`: kredensial → refresh
+   → POST → payload, tanpa envelope CORS/HTTP. Satu implementasi dipakai dua
+   jalur.
+2. `routes::chat::smart_order` memport cabang `combo.js` apa adanya: policy
+   `strict` (tanpa evaluasi), `per-turn`/`sessionSticky=false` (tanpa simpan),
+   `custom`/`smart-switch-70`/`smart-switch-90` (ambang masing-masing), dan
+   `confidenceThreshold`. Setiap jalur gagal **fail-open** ke urutan semula:
+   prompt kosong, model router tak dikenal, tanpa kredensial, timeout 8 detik,
+   atau jawaban tak valid.
+3. `comboCfg.routerModel` kini dihormati; default tetap
+   `DEFAULT_SYSTEMONE_ROUTER_MODEL` (`oc/jev-1.13-free`). Sebelumnya konstanta
+   itu di-hardcode dan setelan pengguna diabaikan.
+
+### Gap 2 — 409/429 Antigravity tidak memakai reset kuota asli
+
+`src/sse/handlers/chat.js` memanggil `handleAntigravityQuotaError` pada 409/429
+untuk mengambil `resetAt` kuota model yang sebenarnya, lalu mengunci akun sampai
+waktu itu. Rust selalu mengirim `resets_at_ms = None`, sehingga akun dikunci
+dengan backoff generik: bisa terlalu cepat (retry-storm ke akun yang masih
+habis) atau terlalu lama.
+
+`getAntigravityModelQuota` dan `getAntigravityModelFamily` belum punya padanan
+sama sekali. Keduanya **fungsi murni** (tanpa jam bersama, tanpa jaringan) dan
+kontraknya terbaca lengkap, jadi diport di `usage-report-core` dan di-crosscheck
+terhadap modul sumber asli.
+
+**Keputusan.**
+
+1. `get_antigravity_model_quota` + `antigravity_model_family` diport persis:
+   awalan `provider/` dibuang, catatan `(…)` di ujung dibuang, alias tier
+   (`-high`/`-medium`), bucket keluarga (`claude_gpt_*`, `gemini_argon_*`,
+   `gemini_*` dengan fallback Argon→Gemini), **bucket mana pun yang 0 % menang**
+   dan melaporkan reset **terakhir**, selain itu bucket paling ketat menang.
+2. `routes::chat` memakai keduanya pada 409/429: refresh kuota, ambil `resetAt`
+   model, kirim sebagai `resets_at_ms`. Hanya dua status itu yang memicu
+   panggilan tambahan; kegagalan apa pun kembali ke backoff generik.
+
+### Yang sengaja **tidak** dikerjakan
+
+**Pre-filter kuota di `getProviderCredentials` dan strike breaker**
+(`antigravityQuota.js`: cache in-memory per koneksi, TTL 30 detik, coalescing
+in-flight, strike 3×/60 detik → blok 15 menit, plus pembersihan pada sukses).
+Itu state machine dengan semantik waktu dan state global; menyalinnya setengah
+jalan akan lebih berbahaya daripada tidak ada (blok palsu = akun sehat tidak
+terpakai). Fungsi murninya sudah diport dan terbukti; penyambungan state-nya
+dicatat sebagai gap terpisah yang butuh pass tersendiri.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `node tests/compat/smart-router-crosscheck.mjs` | **10/10** — `handleComboChat` asli, `handleSingleModel` dan resolver di-stub |
+| `node tests/compat/usage-report-crosscheck.mjs` | **928/928** (20 kasus `agQuota` + 12 `agFamily` baru, terhadap `antigravityQuota.js` asli) |
+| `cargo test -p server --offline --lib` | 343 lulus / 0 gagal |
+| `cargo test -p usage-report-core --offline --lib` | 104 lulus / 0 gagal |
+| `cargo test --workspace --offline` | **2197 lulus / 0 gagal** (dari 2185) |
+| `cargo clippy` (server, usage-report-core, combo-core, `-D warnings`) | bersih |
+| `cargo fmt --all -- --check` | bersih |
+
+Regression Rust: `smart_router_*` (7 test — turn-1 ordering, ambang, sticky
+keep/switch, strict, choice tak dikenal, `smart-switch-70`, override
+`routerModel`) dan 4 test kuota Antigravity (family, bucket habis + reset
+terakhir, bucket paling ketat, "tanpa opini"). Crosscheck JS di atas menulis
+skenario yang sama sekali lagi terhadap `combo.js` dan `antigravityQuota.js`,
+sehingga penyimpangan implementasi mana pun muncul sebagai mismatch.
+
+**Batas.** Crosscheck `smart-router` mengganti resolver dengan jawaban tetap;
+urutan **pemanggilan** System One ke upstream tidak diuji di sini (butuh server
+palsu). `antigravity_reset_at` sendiri tidak punya test unit — ia hanya
+merangkai dua fungsi yang sudah di-crosscheck; kegagalannya fail-open ke
+backoff generik.
+
+---
+
+## ADR-168 — Pre-filter kuota Antigravity + strike breaker: state machine penuh
+
+**Konteks.** ADR-167 menutup bagian murni (`getAntigravityModelQuota`,
+`getAntigravityModelFamily`) dan jalur `409/429` yang mengambil `resetAt`, tapi
+secara eksplisit meninggalkan state machine-nya sebagai gap: cache in-memory per
+koneksi, TTL 30 detik, coalescing in-flight, strike 3×/60 detik → blok 15 menit,
+dan pembersihan saat sukses. Tanpa itu, `handleAntigravityQuotaError` versi Rust
+lama memanggil endpoint kuota pada **setiap** 409/429 dan tidak punya memori
+antar-request: satu akun yang kuotanya habis akan terus dicoba oleh request
+berikutnya.
+
+**Keputusan.** Modul baru `crates/server/src/chat/antigravity_quota.rs` memortret
+`src/sse/services/antigravityQuota.js` sebagai satu `QuotaCache` yang hidup di
+`AppState` (padanan module global JS):
+
+1. **Gate 30 detik** (`MIN_REFRESH_INTERVAL_MS`) di-arm **sebelum** panggilan
+   upstream, jadi kegagalan ikut ter-throttle — burst 429 tidak bisa berubah
+   menjadi burst quota-API. `lastRefreshAt` disimpan di map per koneksi.
+2. **Coalescing** lewat satu `tokio::sync::Mutex` per koneksi (`gates`), padanan
+   `inflightRefresh` yang berbagi satu promise. Pemanggil kedua menunggu gate,
+   lalu membaca cache yang ditulis pemanggil pertama: paling banyak satu
+   panggilan upstream per koneksi per jendela.
+3. **Strike breaker**: 409/429 dengan bacaan optimis (`> 0 %`) **atau** tak
+   tersedia dihitung strike. Jendela tetap berjangkar di strike **pertama**
+   (bukan geser), ambang `3` di dalam `60_000` ms → blok `15 * 60_000` ms. Blok
+   ditulis sebagai entri `remainingPercentage: 0` sintetis ke cache bersama,
+   persis kanal yang dibaca pre-filter, plus `strikeBlocks` agar bisa dicabut
+   saat sukses.
+4. **Re-assertion**: setiap refresh sukses menerapkan ulang semua blok aktif
+   (`apply_active_strike_blocks`), jadi bacaan upstream yang optimis tidak bisa
+   menghidupkan kembali pasangan yang sedang di-circuit-break.
+5. **Pembersihan**: `clear_strikes` (dipanggil dari jalur sukses, padanan
+   `onRequestSuccess`) hanya menghapus entri **sintetis** — `resetAt` harus sama
+   dengan deadline blok. Bacaan 0 % asli dari upstream tetap.
+6. **Fail-open**: balasan `{ message, quotas: {} }` (401/403 endpoint kuota)
+   **tidak** menimpa cache yang sudah dikenal; transport gagal → `None`. Cache
+   kosong = "tanpa opini" = akun tetap dipilih.
+7. **Fail-closed hanya pada bukti**: pre-filter melewati akun hanya bila entri
+   cache `remainingPercentage <= 0` **dan** `resetAt` ter-parse **dan** masih di
+   masa depan. `resetAt` hilang, tidak valid, atau sudah lewat → akun tetap bisa
+   dipilih, jadi akun sehat tidak bisa terblokir oleh cache stale.
+
+**Integrasi.**
+* `chat::accounts::get_provider_credentials` membaca `cached_quota` hanya saat
+  provider `antigravity` **dan** ada model (sama dengan JS). Saat semua akun
+  terblokir, `resetAt` cache ikut masuk kandidat `retryAfter`.
+* `routes::chat` pada 409/429 memanggil `QuotaCache::handle_error`; bila
+  mengembalikan deadline (blok strike **atau** `resetAt` upstream), akun
+  dieksklusi dari loop request ini dan **tidak** ada `modelLock_*` yang
+  dipersist. `antigravity_reset_at` lama dihapus (digantikan jalur state machine).
+* Jalur sukses memanggil `clear_strikes` setelah `clear_account_error`.
+
+**Koreksi semantik yang ditemukan crosscheck.** `quota.remainingPercentage <= 0`
+di JS adalah perbandingan relasional: `"0" <= 0` bernilai true, `"abc" <= 0`
+bernilai false (NaN). `Value::as_f64()` di Rust menolak keduanya, sehingga entri
+numerik-string dianggap "tidak habis". Kedua predikat (`blocks_now` dan jalur
+optimis di `record_error`) sekarang memakai `js_number_core::js_to_number`,
+sehingga `"0"` memblokir dan `"abc"` tidak — persis seperti oracle.
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2213 lulus / 0 gagal** (dari 2197; +16) |
+| `cargo test -p server --offline --features test-hooks` | 359 lib + 9 `antigravity_quota_prefilter` + seluruh integrasi lain hijau |
+| `cargo clippy --workspace --all-targets -- -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/antigravity-quota-crosscheck.mjs` | **20/20** terhadap `antigravityQuota.js` asli |
+| `node tests/compat/usage-report-crosscheck.mjs` | **928/928** (tidak berubah) |
+| `npx vitest run unit/antigravity-quota-routing.test.js` (oracle JS) | **18/18** |
+
+Regression Rust baru: 15 unit test di `chat::antigravity_quota` (throttle,
+coalescing, strike trip, jendela berjangkar, strike saat kuota tak tersedia,
+re-assertion lewat refresh optimis, pembersihan sintetis vs bacaan asli,
+`resetAt` tak valid, bucket keluarga, Argon vs Gemini biasa) dan 9 test integrasi
+`antigravity_quota_prefilter` lewat DB sungguhan (akun sehat tidak terskip,
+`resetAt` stale/tak valid, lookup gagal, semua terblokir → `AllRateLimited`).
+
+**Batas.**
+* Crosscheck membandingkan **predikat** pre-filter dan resolusi bucket, bukan
+  penjadwalan waktu state machine: node tidak dapat menggerakkan cache async
+  Rust. Sisi waktu dipin oleh unit test Rust + 18 test vitest oracle.
+* `refresh_with` menerima future `fetch` dari pemanggil, jadi transport nyata
+  (`get_antigravity_usage`) tidak diuji end-to-end di sini; ia sudah dipin
+  `usage-report-crosscheck` untuk bentuknya.
+* **Proxy per-koneksi masih gap lama, bukan dari perubahan ini**: lane
+  `usage::*` di Rust memakai `state.http` bersama dan belum menerapkan
+  `connectionProxyUrl`/pool, padahal JS memanggil `proxyAwareFetch(...,
+  proxyOptions)` termasuk `strictProxy`. Itu berlaku bagi semua handler usage,
+  bukan hanya Antigravity, dan tidak diubah di sini.
+
+---
+
+## ADR-169 — Proxy per-koneksi di lane `usage::*` (`proxyAwareFetch` parity)
+
+**Konteks.** ADR-168 mencatat gap: setiap handler `open-sse/services/usage/*.js`
+memanggil `proxyAwareFetch(url, init, proxyOptions)`, sementara semua handler
+Rust memakai `state.http` bersama. Akibatnya koneksi yang terikat ke proxy pool
+tetap keluar lewat alamat host — kebocoran IP yang justru ingin dicegah pool.
+Route JS membangun objeknya sekali dan meneruskannya ke refresh + setiap hop:
+
+```js
+const proxyConfig = await resolveConnectionProxyConfig(connection.providerSpecificData);
+const proxyOptions = { connectionProxyEnabled: …, connectionProxyUrl: …,
+                       connectionNoProxy: …, vercelRelayUrl: …, strictProxy: false };
+```
+
+`strictProxy: false` di-hardcode di route ("so quota/refresh fall back to direct
+on failure"), dan pool yang dipakai tetap membawa `strictProxy` miliknya untuk
+lane eksekutor.
+
+**Keputusan.** Modul baru `crates/server/src/usage/proxy.rs`:
+
+1. `ProxyOptions` — bentuk `proxyOptions` sumber (`enabled`, `url`, `no_proxy`,
+   `relay_url`, `strict`), dari `ProxyOptions::from_config(config, honour_strict)`
+   di atas `resolve_connection_proxy_config` yang sudah diport (ADR-146).
+   `ProxyOptions::for_usage_route` = jalur route: resolve dari `providerSpecificData`
+   lalu **paksa `strict = false`**, persis baris sumber.
+2. `resolve_for(url)` — `resolveConnectionProxyUrl`: `enabled` → URL ada → `noProxy`
+   tidak cocok. `should_bypass_by_no_proxy` memortret matcher sumber (`*`, sufiks
+   berawalan titik, host telanjang + subdomain), hanya membaca hostname.
+3. `normalize_proxy_url` — memortret `normalizeProxyUrl`, **termasuk** aturan WHATWG
+   yang longgar: `localhost:8080` dianggap skema oleh `new URL`, jadi tidak diberi
+   prefiks dan `reqwest` menolaknya — sama seperti sumber, sengaja tidak "diperbaiki".
+4. `relay_target(url)` — cabang `vercelRelayUrl`: kirim ke origin relay dengan
+   `x-relay-target` + `x-relay-path`.
+5. `client(url)` — tiga perilaku gagal sumber: `strictProxy` → gagal keras;
+   non-strict → fallback direct dengan peringatan; strict tapi tidak ada proxy
+   yang ter-resolve dan proxy *dimaksudkan* → tolak (tidak bocor lewat direct).
+6. `ConnectionHttp::for_url` menggabungkan relay/client, dipakai
+   `usage::fetch`/`fetch_at`/`fetch_resolved`. Semua 15 modul handler + helper
+   bersarang (`account_call`, `membership`, `identity`, `plan_windows`, `get_json`,
+   `resolve_workspace_id`, `fetch_raw`/`fetch_legacy` Claude, hop Antigravity)
+   sekarang meneruskan `&ProxyOptions`; compiler memaksa kelengkapannya.
+7. Route `GET /api/usage/{id}` membangun satu `ProxyOptions` sebelum refresh dan
+   memakainya untuk kedua panggilan `dispatch`, plus kedua hop Xiaomi MiMo
+   (klien cookie/usage) — sama seperti sumber yang berbagi satu objek.
+
+**Bug nyata yang ditemukan implementasi ini.** `resolve_connection_proxy_config`
+membaca field lewat `Value::to_string()`, yang untuk `Value::String` memakai tanda
+kutip. Jadi `connectionProxyUrl` menjadi `"\"http://…\""` dan — lebih penting —
+`connectionProxyPoolId` tak pernah sama dengan id pool, sehingga **setiap koneksi
+yang diikat ke pool diam-diam keluar direct**. Diperbaiki menjadi
+`normalizeString` yang benar (`String(v).trim()`, `None`/null → `""`). Ini juga
+memengaruhi lane chat/eksekutor yang memakai fungsi yang sama.
+
+**Yang sengaja tidak diport.** `proxyFetch.js` juga memakai `HTTPS_PROXY` /
+`HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` dari environment saat tidak ada proxy
+koneksi. Itu global-proses, bukan per-koneksi, dan klien `reqwest` default sudah
+membacanya (`auto_sys_proxy`). Menyalinnya ulang hanya menambah risiko beda
+perilaku dengan klien yang dipakai sisa server. TLS-fallback/`got-scraping`/
+MITM-DNS-bypass juga tetap di luar lingkup karena itu transport khusus Node.
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2226 lulus / 0 gagal** (+13) |
+| `cargo test -p server --features test-hooks` | **501 lulus / 0 gagal** |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/usage-proxy-crosscheck.mjs` | **127/127** vs `proxyFetch.js` asli |
+| `node tests/compat/antigravity-quota-crosscheck.mjs` | 20/20 (tidak berubah) |
+| `node tests/compat/usage-report-crosscheck.mjs` | 928/928 (tidak berubah) |
+| `vitest unit/antigravity-quota-routing` + `gemini-4-hydrogen` | 29/29 |
+
+Regression Rust baru: 13 unit test `usage::proxy` (no_proxy tiga bentuk, hostname-only,
+normalisasi proxY termasuk bentuk WHATWG, disabled/enabled, strict hard-fail vs
+fallback, relay header) dan 6 test integrasi `tests/usage_proxy.rs` yang membuktikan
+**wire**-nya: pool aktif membawa request (mock forward-proxy meneruskan GET yang
+sama), pool non-aktif dan tanpa pool tetap direct, legacy `connectionProxyUrl`
+berfungsi, dan penjaga regresi untuk bug quoting di atas.
+
+**Batas.**
+* Relay (`vercelRelayUrl`) sekarang **punya test wire** (ADR-169 lanjutan):
+  `tests/usage_proxy.rs::a_relay_pool_rewrites_the_hop_and_carries_the_two_headers`
+  dan `::the_relay_path_carries_the_query_and_no_origin_port_is_invented`. Keduanya
+  memakai pool `type: "vercel"` sungguhan dan target `.invalid`, sehingga hanya
+  relay yang bisa menjawab — bukti bahwa jalur direct tidak diambil. Header-nya
+  dipin ke keluaran `new URL` (`relay_headers_for`, 88 kasus di
+  `tests/compat/usage-proxy-crosscheck.mjs`), termasuk aturan WHATWG yang tadinya
+  menyimpang: host di-lowercase, port default (`443`/`80`) dibuang, userinfo
+  hilang, dan `pathname` kosong menjadi `/`.
+* `HTTPS_PROXY` env dan TLS-fallback tidak diuji karena memang tidak diimplementasi.
+* Test vitest yang merah di checkout ini (42) sudah merah tanpa perubahan `src/`
+  (beberapa tercatat `known-fails.txt`, sisanya gagal juga pada baseline manapun);
+  tidak ada file yang disentuh pekerjaan ini yang termasuk di dalamnya.
+
+---
+
+## ADR-170 — Proxy per-koneksi di lane chat/executor (`chatCore` `proxyOptions`)
+
+**Konteks.** ADR-169 menyelesaikan lane `usage::*`; lane chat masih memakai
+`state.http` bersama di `routes/chat.rs` untuk `executor_runtime::execute`.
+Sumber membangun `proxyOptions` **sekali per koneksi** di
+`chatCore.handleChatCore` dan meneruskannya ke setiap executor:
+
+```js
+const proxyOptions = {
+  connectionProxyEnabled: psd.connectionProxyEnabled === true,
+  connectionProxyUrl: psd.connectionProxyUrl || "",
+  connectionNoProxy: psd.connectionNoProxy || "",
+  vercelRelayUrl: psd.vercelRelayUrl || "",
+  proxyPoolId: psd.connectionProxyPoolId || null,
+  strictProxy: psd.strictProxy === true,     // pool's own value, NOT forced off
+};
+```
+
+Dua perbedaan penting dari lane usage: `strictProxy` **dihormati** (pool ketat
+tidak boleh fallback ke direct), dan `proxyPoolId` ikut (dipakai
+`proxyIntended`). Lane usage memaksa `strictProxy:false`; chat tidak.
+
+**Keputusan.**
+
+1. `crates/executor-runtime` mendapat seam `Transport`:
+   ```rust
+   fn for_url(&self, url: &str) -> Result<AttemptTransport, String>
+   // AttemptTransport { client, url, extra_headers }
+   ```
+   `execute_shaped` sekarang delegasi ke `execute_shaped_via(&DirectTransport(..))`,
+   jadi pemanggil lama (media/video/deepseek) tidak berubah sama sekali, dan
+   `execute_via`/`execute_shaped_via` menerima transport apa pun. `extra_headers`
+   digabung **setelah** header executor: keduanya mendeskripsikan hop, bukan
+   upstream.
+2. `usage::proxy::ProxyOptions::for_executor` — bentuk `proxyOptions` chat
+   (`honour_strict: true`, relay ikut).
+3. `ConnectionHttp::for_executor(state, proxy)` — relay pool → klien bersama +
+   `RelayTarget`; pool biasa → klien ber-proxy; `strictProxy` yang menolak →
+   `refusal` yang di-`Err`-kan pada setiap attempt (`ExecuteError::Transport`),
+   tidak pernah direct.
+4. `impl executor_runtime::Transport for ConnectionHttp` menghitung
+   `x-relay-target`/`x-relay-path` **per attempt** dari URL yang benar-benar
+   dipakai (fallback URL mendapat pasangannya sendiri), memakai `url_parts`
+   yang sudah WHATWG-normal (ADR-169 lanjutan).
+5. `routes/chat.rs` membangun satu `proxy` + `transport` sebelum jalur eksekusi
+   dan memakainya untuk jalur generik, `execute_shaped`, dan retry MiMo.
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2227 lulus / 0 gagal** |
+| `cargo test -p server --features test-hooks` | **508 lulus / 0 gagal** (`chat_proxy` 4/4, `usage_proxy` 8/8) |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| crosschecks JS (`usage-proxy` 215, `antigravity-quota` 20, `usage-report` 928) | semua cocok |
+
+`tests/chat_proxy.rs` membuktikan wire, bukan sekadar predicate: pool aktif
+membawa POST chat (mock forward-proxy meneruskannya ke vendor sungguhan), relay
+`type:"vercel"` dengan target `.invalid` (hanya relay bisa menjawab) mengirim
+`x-relay-target: http://vendor.invalid` dan `x-relay-path: /chat/completions`,
+pool non-aktif tetap direct, dan `strictProxy` dengan pool mati gagal tanpa
+menyentuh vendor.
+
+**Batas.**
+* Eksekutor khusus (Kiro, Cursor, Codex, web-scraper) punya transport sendiri di
+  crate masing-masing dan belum menerima seam ini; mereka tetap direct. Sumber
+  juga menyerahkan `proxyOptions` ke sana, jadi ini gap nyata yang tersisa.
+* Token refresh (`services::token_refresh`) masih memakai `state.http`; sumber
+  meneruskan `proxyOptions` ke `refreshCredentials`. Belum disambungkan.
+* `HTTPS_PROXY` env, `forceFreshSocket`, dan TLS-fallback tetap tidak diport
+  (alasan sama dengan ADR-169).
+
+---
+
+## ADR-171 — Token refresh lewat proxy koneksi di route usage
+
+**Konteks.** ADR-170 mencatat: `services::token_refresh` masih `state.http`.
+Sumber membedakan dua jalur — dan hanya satu yang memakai proxy:
+
+| jalur | panggilan sumber | proxy? |
+|---|---|---|
+| chat | `checkAndRefreshToken(provider, credentials)` (`tokenRefresh.js:229`) | **tidak** |
+| usage route | `executor.refreshCredentials(credentials, console, proxyOptions)` (`usage/[connectionId]/route.js:55`) | **ya** |
+
+Jadi lane chat yang tidak ber-proxy sudah parity; yang kurang adalah route usage.
+
+**Keputusan.** Varian ber-proxy ditambahkan di samping yang lama, sehingga lane
+chat tidak berubah sama sekali:
+
+* `refresh_token_by_provider_via(state, provider, credentials, Option<&ProxyOptions>)`;
+  `refresh_token_by_provider` delegasi dengan `None`.
+* `refresh_with_endpoint(..., proxy)` → `post_token_request_via(...)`.
+  `post_token_request` delegasi dengan `None`.
+* `ensure_fresh_credentials_via(..., proxy)` → `run_locked` → `refresh_locked` →
+  `refresh_token_by_provider_via`.
+* `routes/usage_connection.rs` memakai varian `_via` dengan `proxy` yang sudah
+  dibangun route (`for_usage_route`, `strictProxy` dipaksa false) untuk refresh
+  proaktif **dan** retry sekali setelah pesan auth-expired.
+
+**Fallback yang ditemukan test.** `proxyFetch.js` menangkap kegagalan proxy lalu
+mengulang **direct** kecuali `strictProxy` — `resolve_connection_proxy_url`
+mengembalikan URL yang *terlihat valid*, jadi janji `strictProxy` itu yang
+menentukan, bukan apakah klien bisa dibangun. Implementasi Rust sebelumnya
+hanya memutuskan sekali di `proxy.client()` (yang tidak pernah tahu proxy mati),
+sehingga pool mati menggagalkan refresh. Sekarang `post_token_request_via`
+mengulang direct ketika pengiriman lewat proxy gagal dan `strict` false; dengan
+`strict` true kegagalan diteruskan sebagai `Err` (tidak bocor).
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2227 lulus / 0 gagal** |
+| `cargo test -p server --features test-hooks` | **511 lulus / 0 gagal** (`refresh_proxy` 3/3) |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+
+`tests/refresh_proxy.rs` membuktikan wire: token POST langsung tanpa pool (proxy
+tidak melihatnya meski ada URL legacy), token POST lewat pool aktif (mock
+forward-proxy meneruskannya, endpoint tetap menjawab), dan pool mati tetap
+me-refresh (fallback direct, karena route memaksa `strictProxy:false`).
+
+Catatan uji: `REFRESH_DEDUP` bersifat proses-luas dengan TTL 10 detik, jadi
+setiap test memakai refresh token unik — kalau tidak, dua test berbagi satu hasil
+dan POST kedua hilang. Itu perilaku yang benar (sumber juga begitu), bukan bug.
+
+**Batas.** `vercelRelayUrl` tidak diterapkan pada token POST: sumber menyalurkannya
+lewat `proxyAwareFetch`, tetapi token endpoint adalah origin tetap dan relay yang
+sama juga akan menerima `x-relay-target`; belum ada bukti perilaku yang perlu
+ditiru, jadi tidak ditebak. Eksekutor khusus (Kiro/Cursor/Codex/web) tetap
+tersisa dari ADR-170.
+
+---
+
+## ADR-172 — Eksekutor transport-sendiri: Kiro + MiMo lewat proxy; sisanya belum ada
+
+**Konteks.** ADR-170 menyambungkan `executor-runtime` (jalur generik). Eksekutor
+yang punya transport sendiri menerima `proxyOptions` dari sumber juga — dibuktikan
+per executor:
+
+| executor JS | `proxyAwareFetch(..., proxyOptions)` |
+|---|---|
+| `kiro.js`, `bedrock.js`, `vertex.js`, `mimo-free.js`, `xiaomi-mimo.js`, `zed.js` | ya |
+| `cursor.js` (AgentService h2) | tidak di `proxyAwareFetch`; pool ketat hanya di path h2 |
+| web-scraper (`chatgpt-web`, `perplexity-web`, …) | tidak — transport cookie-scrape sendiri |
+
+**Keputusan (item ini).**
+
+* `ProxyOptions` sekarang dibangun **sebelum** tangga eksekutor di
+  `attempt_with_credentials`, sehingga jalur khusus dan generik menerima objek
+  yang sama persis (dulu hanya jalur generik).
+* `attempt_kiro` menerima `&ProxyOptions` dan meresolve **setiap** URL fallback
+  lewat `ConnectionHttp::for_url` — jadi pool, `noProxy`, relay, dan penolakan
+  `strictProxy` berlaku sama seperti jalur generik. Relay menulis ulang URL
+  (`transport.relay.url`), sama seperti `fetch_resolved`.
+* `attempt_cursor` menerima objek yang sama tetapi belum memakainya: di sumber
+  pun `cursor.js` tidak memanggil `proxyAwareFetch` (AgentService h2 memakai
+  aturan pool ketat sendiri), jadi meneruskannya tanpa bukti kontrak berarti
+  menebak. Parameter diberi nama dan `let _ = proxy` menandai penundaan itu.
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2227 lulus / 0 gagal** |
+| `cargo test -p server --features test-hooks` | **511 lulus / 0 gagal** |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+
+Tidak ada test wire khusus Kiro: transport Kiro adalah EventStream biner dengan
+endpoint tetap registry (`runtime.us-east-1.kiro.dev`-style), dan seam yang
+dipakainya (`ConnectionHttp::for_url`) sudah dipin oleh `usage_proxy.rs` +
+`chat_proxy.rs`. Yang berubah di sini hanya *pemilihan klien*, bukan bentuk
+request.
+
+**Batas / item berikutnya (audit lanjutan).** Setelah diperiksa satu per satu,
+sisa daftar ternyata **bukan gap proxy**:
+
+* `bedrock`, `vertex`, `mimo-free`, `zed` — eksekutor chat-nya **belum ada sama
+  sekali** di Rust (tidak ada entri di `routes/chat.rs`). Tidak ada klien yang
+  bisa disambungkan tanpa memport eksekutornya lebih dulu; memproksikan sekarang
+  berarti menebak.
+* `cursor.js` sengaja dilewati sampai ada bukti kontrak h2-nya.
+
+**Tambahan yang benar-benar ada dan kini disambungkan:** `xiaomi-mimo`'s
+handshake cookie (`getMimoAccountCookie(psd, proxyOptions)`) di kedua tempat —
+`xiaomi_mimo_specialized` dan retry 401. Handshake itu request nyata ke Xiaomi,
+jadi ia memakai transport koneksi seperti hop lainnya.
+
+---
+
+## ADR-173 — Bedrock: bagian murni `awsCredentials.js` diport; profil SDK belum
+
+**Konteks.** ADR-172 menemukan `bedrock` belum punya eksekutor chat di Rust. Sebelum
+memport eksekutor penuh, diperiksa apa yang sudah ada: `aws-core` sudah memuat
+`sigv4::sign_aws_request` dan `event_stream`, dan `config-core::aws` sudah memuat
+konstanta (`BEDROCK_*`, pola region/profil, TTL). Yang belum: resolusi kredensial.
+
+**Yang diport (ADR ini).** `crates/aws-core/src/credentials.rs`, bagian **murni**
+dari `open-sse/shared/awsCredentials.js`:
+
+* `detect_credential_mode` — profil menang atas kunci statis yang tersisa.
+* `resolve_region(credentials, &AwsEnv)` — presedensi koneksi → `AWS_REGION` →
+  `AWS_DEFAULT_REGION` → `us-east-1`, dengan trim dan validasi pola; nilai yang
+  gagal ditolak karena ia masuk ke hostname (`evil.com/x` → host penyerang).
+* `read_static_credentials` — `apiKey` = secret, `providerSpecificData.accessKeyId`,
+  `sessionToken`; kunci `ASIA…` tanpa sesi ditolak.
+* `compute_expires_at` — lantai 60 detik untuk kredensial tanpa expiry.
+* `resolve_aws_credentials` — **static mode saja**.
+
+Dua semantik yang crosscheck membuktikan dan implementasi awal salah:
+
+1. Static mode mengembalikan `expiresAt: null` — sumber memanggil
+   `present(..., null)`, tidak menghitung expiry. (Implementasi awal memberi
+   `now + 60s`.)
+2. `resolveAwsCredentials` memanggil `resolveRegion(credentials)` **tanpa** env,
+   jadi ia membaca `process.env`, bukan objek env yang disuntikkan ke
+   `resolveRegion`. Signature Rust memisahkan keduanya (`AwsEnv`).
+
+**Yang sengaja tidak diport.** `readProfileCredentials` — SSO, rantai
+`source_profile`, dan `credential_process` dijalankan oleh
+`@aws-sdk/credential-providers`. Tidak ada padanannya di workspace ini, dan
+menuliskannya ulang berarti menebak perilaku kredensial. `resolve_aws_credentials`
+mengembalikan `CredentialError::ProfileUnsupported` dengan pesan yang menyuruh
+pengguna memakai kunci statis. Eksekutor Bedrock juga belum ada, jadi tidak ada
+jalur yang bisa memakai ini diam-diam.
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2235 lulus / 0 gagal** (+8) |
+| `cargo test -p aws-core --offline` | 23 / 0 gagal |
+| `cargo test -p server --features test-hooks` | 511 / 0 gagal |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/aws-credentials-crosscheck.mjs` | **600/600** vs `awsCredentials.js` asli |
+
+**Batas.** Eksekutor Bedrock (URL/`transformRequest`/EventStream→SSE/`redirect:
+error` + proxy) belum ditulis; ADR ini hanya menyiapkan separuh kredensialnya.
+
+---
+
+## ADR-174 — `bedrock-executor-core`: URL, body, header, dan decoder EventStream
+
+**Konteks.** ADR-173 menyiapkan kredensial; eksekutornya belum ada.
+
+**Keputusan.** Crate baru `crates/bedrock-executor-core` memuat bagian **murni**
+`open-sse/executors/bedrock.js`:
+
+| JS | Rust |
+|---|---|
+| `buildUrl` | `build_url(region, model, stream, wire)` |
+| `transformRequest` | `transform_request(body, wire)` |
+| `buildHeaders` | `build_headers(stream)` |
+| `eventStreamToSse` decode loop | `BedrockFrameDecoder::{push, finish}` |
+| `redactSignedHeaders` | `redact_signed_headers` |
+
+Semantik yang dijaga:
+
+* **Family gate sebelum billing.** `/anthropic\./` atau `/xai\./` dengan batas
+  `(^|[./])`; model dari famili lain ditolak di `build_url`, tidak gagal di
+  tengah stream setelah panggilan dibayar.
+* **Model di-escape sekali** di URL; SigV4 meng-escape sekali lagi untuk
+  canonical request — itu yang diharapkan Bedrock untuk versi berakhiran `:0`.
+* **Body**: `model`/`stream` dibuang; `anthropic_version` di-*pin* **setelah**
+  spread sehingga versi milik klien tidak menang (itu `ValidationException`).
+  Wire OpenAI tidak menambah apa pun dan tidak membuang versi klien.
+* **Decoder**: byte ditampung, frame EventStream lengkap (prelude `total_len`) diurai
+  lewat `aws_core::parse_event_frame` (CRC diperiksa di sana), hanya `:event-type`
+  `chunk` yang dipakai, payload `bytes` di-base64 lalu di-JSON. Frame non-chunk
+  diabaikan; chunk tanpa payload / JSON rusak / event tanpa `type` (Claude) /
+  tanpa `choices` (OpenAI) menjadi frame `api_error`, **tidak** di-drop — drop
+  berarti kehilangan konten. Stream yang berakhir di tengah frame atau tanpa
+  `message_stop` / `finish_reason` dilaporkan tidak lengkap oleh `finish()`.
+* **Redaksi**: `Authorization` → `Signature=<redacted>`, `x-amz-security-token` →
+  `<redacted>`; key id dan daftar signed header tetap terlihat untuk debug.
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2248 lulus / 0 gagal** (+13) |
+| `cargo test -p bedrock-executor-core --offline` | 13 / 0 gagal |
+| `cargo test -p server --features test-hooks` | 511 / 0 gagal |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/bedrock-crosscheck.mjs` | **66/66** vs `bedrock.js` asli |
+
+Crosscheck memakai class `BedrockExecutor` yang **asli** (bukan salinan) untuk
+`buildUrl`/`transformRequest`/`buildHeaders`; decoder dipin unit test yang
+membangun byte `encode_event_frame` sungguhan (split frame, frame non-chunk,
+stream terpotong, terminal hilang).
+
+**Batas — yang masih belum disambungkan.**
+1. `routes/chat` belum memakai crate ini: belum ada cabang `provider == "bedrock"`,
+   belum ada pemanggilan `sign_aws_request`, `redirect: error`, maupun transport
+   proxy (`proxyAwareFetch`) untuk hop ini. Crate ini sengaja bebas I/O supaya
+   penyambungannya bisa diuji terpisah.
+2. `probeBedrockCredentials` (ListFoundationModels untuk dashboard) belum diport.
+3. Wire SSE-nya belum dirakit menjadi response: `BedrockFrameDecoder` menghasilkan
+   frame; penggabungan dengan `format_sse`/translator dilakukan saat disambungkan.
+
+---
+
+## ADR-175 — Bedrock tersambung ke `routes/chat`
+
+**Keputusan.** `attempt_with_credentials` punya cabang sendiri untuk
+`provider == "bedrock" | "bedrock-xai"` yang memakai `bedrock-executor-core`:
+
+1. Kredensial di-resolve **per request** (`aws_core::resolve_aws_credentials`,
+   static mode); SigV4 tidak punya bearer, jadi jalur refresh-`chatCore` memang
+   tidak berlaku — sumber mewarisi `refreshCredentials` base `null` dengan sengaja.
+2. `build_url` + `transform_request` + `build_headers` dari crate.
+3. `aws_core::sign_aws_request` dengan `amz_dates(now)`; hanya salinan
+   **teredaksi** yang ditulis ke log.
+4. Transport: `ProxyOptions::client_no_redirect` (pool/relay + `redirect: none`),
+   fallback ke klien bersama tanpa-redirect. `redirect: none` wajib — mengikuti
+   redirect berarti memutar ulang body bertanda tangan dan `x-amz-security-token`
+   ke origin lain.
+5. Stream: `BedrockFrameDecoder` → frame SSE; `frame_carries_content` memutuskan
+   `Attempt::Empty`; wire OpenAI mendapat `[DONE]`. Non-stream: `translate_response`
+   seperti jalur generik.
+
+Hook `chat_host_url` dipakai di jalur ini supaya test dapat mem-pin runtime host
+(yang tidak dilalui `resolve_host_override` milik lane usage).
+
+**Verifikasi (selesai sebelum disk penuh).**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo build -p server --offline` | bersih |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `cargo test -p server --features test-hooks --test bedrock_route` | **4/4 lulus** |
+| `node tests/compat/bedrock-crosscheck.mjs` | 66/66 (sebelum perubahan ini) |
+
+`tests/bedrock_route.rs` membuktikan wire: SigV4 `Credential=AKIA-TEST/…/bedrock/aws4_request`,
+`x-amz-date`, body tanpa `model`/`stream` dengan `anthropic_version`, path
+`/model/…%3A0/invoke`; stream EventStream → SSE bernama; famili model salah ditolak
+**tanpa** panggilan upstream; redirect tidak diikuti.
+
+**Disk penuh (teratasi).** Verifikasi sempat berhenti karena filesystem 100%
+penuh (`ENOSPC`), dengan `rustc-LLVM ERROR: IO failure on output stream` dan
+`ld … Bus error`. Artefak yang **bisa diregenerasi** dihapus
+(`target/debug/incremental`, lalu `target/debug/build`) sehingga 27G kembali;
+tidak ada file proyek, kode, atau data pengguna yang dihapus.
+
+Verifikasi penuh setelah ruang tersedia: `cargo test --workspace` **2248 / 0**,
+`cargo test -p server --features test-hooks` **515 / 0** (bedrock_route 4/4),
+clippy dan fmt bersih, dan kelima crosscheck JS cocok.
+
+---
+
+## ADR-176 — `probeBedrockCredentials`: Test/validate dashboard untuk Bedrock
+
+**Konteks.** ADR-175 menyisakan `probeBedrockCredentials` sebagai gap: tanpa itu
+setiap Test pada koneksi `bedrock`/`bedrock-xai` jatuh ke cabang default
+("Provider test not supported") dan menandai akun yang sehat sebagai error;
+`bedrock-xai` bahkan diarahkan ke host `{region}` literal oleh probe generik.
+
+**Keputusan.**
+
+1. `aws_core::bedrock_probe_request(credentials, env, now)` — separuh **murni**:
+   resolve kredensial (static mode), susun URL kontrol `bedrock.<region>` (bukan
+   `-runtime`), tanda tangani `GET /foundation-models` dengan payload kosong, dan
+   kembalikan header bertanda tangan. Kegagalan resolusi keluar sebagai
+   `ProbeOutcome::Invalid` — persis yang harus diperbaiki pengguna.
+2. `aws_core::bedrock_probe_verdict(ok, status, error_type, message)` —
+   `200` valid; `x-amzn-errortype` dipotong di `:` dan `AccessDeniedException`
+   **tetap valid** (kunci yang tidak boleh mendaftar model tetap kunci yang
+   bekerja); selain itu pesan `AWS rejected the credentials (<type>)<: message>`.
+3. `routes::providers` menyambungkan keduanya di **dua** jalur sumber:
+   * `probe_connection` (dipakai `POST /api/providers/{id}/test`) — sebelum
+     lookup `validateUrl`, sehingga Bedrock tidak pernah menyentuh probe generik.
+   * `validate` (`POST /api/providers/validate`) — memakai `provider` dari body
+     saat `credentialForm == "aws"`.
+   Transport: `ProxyOptions::for_usage_route` + `client_no_redirect` (pool ketat
+   tidak bocor; redirect tidak diikuti), timeout `BEDROCK_PROBE_TIMEOUT_MS`;
+   timeout transport dilaporkan sebagai "AWS credential probe timed out".
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2252 lulus / 0 gagal** (+4) |
+| `cargo test -p server --features test-hooks` | **520 lulus / 0 gagal** (`bedrock_probe` 5/5) |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| crosscheck `aws-credentials` / `bedrock` | 600/600 · 66/66 |
+
+`tests/bedrock_probe.rs` membuktikan wire pada kedua route: path
+`/foundation-models`, `Credential=AKIA-TEST/…` + `x-amz-date`, `AccessDeniedException`
+→ valid, `UnrecognizedClientException` → pesan bertipe, kredensial tidak lengkap
+→ gagal **tanpa** panggilan.
+
+**Batas.** Profil AWS tetap ditolak di lapisan resolusi (ADR-173), jadi probe
+untuk koneksi ber-`profile` melaporkan pesan "gunakan kunci statis" — bukan hasil
+Test yang sebenarnya, sampai resolver SDK ada.
+
+---
+
+## ADR-177 — `vertex-executor-core`: parser kredensial, URL, header
+
+**Konteks.** ADR-172 mencatat `vertex` belum punya eksekutor chat di Rust.
+`services::token_refresh` sudah punya `parse_vertex_sa_json` dan
+`refresh_vertex_token`, tetapi aturan pemilihan URL (empat bentuk kredensial ×
+tiga perilaku lokasi) belum ada di mana pun.
+
+**Keputusan.** Crate baru `crates/vertex-executor-core`, bagian **murni**
+`open-sse/executors/vertex.js`:
+
+| JS | Rust |
+|---|---|
+| `parseVertexSaJson` | `parse_service_account` |
+| `parseVertexAdcJson` | `parse_adc` |
+| `buildUrl` | `build_url(VertexProvider, model, stream, &UrlInput)` |
+| `buildHeaders` | `build_headers(stream, Option<&str>)` |
+| `transformRequest` (identity) | `transform_request` |
+
+Aturan yang dijaga:
+
+* **Empat bentuk kredensial, empat aturan URL.** SA JSON, ADC
+  (`authorized_user`), dan `accessToken` yang sudah ada semuanya memakai jalur
+  ber-project dan gagal **sebelum** panggilan bila project tidak diketahui
+  (Vertex menjawab `RESOURCE_PROJECT_INVALID`). Raw key memakai jalur projectless
+  bila tidak ada project, dan `location` default `global` — bukan `us-central1`
+  seperti jalur OAuth.
+* **Lokasi OAuth**: `location` eksplisit → `getModelMeta(...).defaultLocation`
+  → `us-central1`. Model global-only (mis. Argon) tidak boleh jatuh ke region.
+* **`vertex-partner`** selalu butuh project di path dan memakai endpoint
+  OpenAI-compatible global; raw key menjadi `?key=`.
+* **Raw key tidak pernah bocor ke URL saat OAuth aktif** — `usesOAuth` menang.
+* Header: `Bearer` hanya untuk alur OAuth; `Accept: text/event-stream` hanya saat
+  streaming.
+
+**Verifikasi.**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2263 lulus / 0 gagal** (+11) |
+| `cargo test -p vertex-executor-core --offline` | 11 / 0 gagal |
+| `cargo clippy --workspace --all-targets -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/vertex-crosscheck.mjs` | **100/100** |
+
+Crosscheck memakai class `VertexExecutor` **asli** dan `getModelMeta` dari
+registry asli, jadi cabang `defaultLocation` diuji terhadap tabel nyata — bukan
+nilai yang saya hardcode. Dua koreksi datang dari situ: `build_headers` harus
+membawa token (bukan placeholder), dan `modelDefaultLocation` harus diambil dari
+registry saat membandingkan.
+
+**Batas.** Saat ADR ini ditulis crate ini belum tersambung ke `routes/chat`.
+Status itu kini **usang**: penyambungan chat, `resolveProjectId` (probe 404 untuk
+`vertex-partner`), dan `refreshGoogleToken` untuk ADC semuanya sudah diport dan
+wired — lihat ADR-178. Crate ini tetap sengaja bebas I/O; bagian I/O hidup di
+`routes/chat::attempt_vertex` dan `services::token_refresh`.
+
+## ADR-178 — Vertex tersambung ke `routes/chat` + forced-SSE-to-JSON
+
+**Konteks.** ADR-177 memport bagian murni `vertex.js` (`vertex-executor-core`)
+tetapi mencatat batas: belum ada cabang `provider == "vertex" | "vertex-partner"`
+di `routes/chat`, belum ada `resolveProjectId`, dan `refreshGoogleToken` (alur
+ADC) belum ada di Rust. Akibatnya eksekutor Vertex murni tapi mati — route chat
+jatuh ke eksekutor generik dan gagal pada kontrak URL yang berbeda per kredensial.
+
+**Keputusan.**
+
+1. `routes/chat::attempt_vertex` menjadi jalur chat Vertex. Empat bentuk
+   kredensial (SA JSON, ADC `authorized_user`, `accessToken` yang sudah ada, raw
+   key) memilih URL lewat `vertex-executor-core::build_url`. Mint/exchange token
+   dilakukan **sebelum** kirim: SA JSON lewat `refreshVertexToken`, ADC lewat
+   `refreshGoogleToken` (`services::token_refresh::refresh_google_adc_token`),
+   sehingga key buruk gagal lokal, bukan 401 upstream yang ditagih.
+2. `resolveProjectId` diport sebagai `resolve_vertex_project_id`: untuk
+   `vertex-partner` raw key tanpa `projectId` terkonfigurasi, probe
+   `aiplatform.googleapis.com` dan baca project dari pesan 404 — persis probe
+   sumber. SA/ADC membawa project sendiri; `vertex` raw-key tetap projectless.
+3. **Forced-SSE-to-JSON** disambungkan (`forced_sse_applies` =
+   `chatCore.js`'s gate): klien `stream:false` yang menabrak provider
+   `forceStream` atau upstream format Responses mendapat JSON, bukan gagal
+   "invalid JSON". `finish_forced_sse` membaca SSE, memanggil
+   `sse_to_json_core::forced_sse_to_json`, dan `toolNameMap` ikut diteruskan
+   dari request asli (`opencode_fingerprint_core::RenameMap`) supaya nama tool
+   yang di-suffix di request dipulihkan di jawaban.
+
+**Verifikasi (2026-11-28).**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace --offline` | **2.273 lulus / 0 gagal / 160 suite** |
+| `cargo clippy --workspace --all-targets --offline -- -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `server/tests/vertex_route.rs` | 12 test (loopback mock `aiplatform`) |
+| `server/tests/forced_sse_route.rs` | 7 test (mock SSE → JSON, chat & responses) |
+
+Tes Vertex memakai kunci SA throwaway (`fixtures/vertex_test_key.pkcs8`,
+2048-bit, dibangkitkan lokal, tidak di-commit) dan token di-seed ke cache, jadi
+tidak ada panggilan ke Google dan tidak ada kredensial nyata. Mock hanya
+memantulkan bentuk, tidak pernah mengembalikan kunci.
+
+**Batas.** Ini **bukan** klaim parity penuh. Yang diuji: pemilihan URL per
+bentuk kredensial, header/body yang dikirim, dua penolakan sebelum kirim, dan
+konversi SSE→JSON dari stream Gemini/Responses sintetis terhadap mock loopback.
+Yang **belum** diuji end-to-end: mint SA / exchange ADC terhadap host Google
+sungguhan (mint di-assert lokal, rilis JWT diperiksa komponennya), probe 404
+`resolveProjectId` terhadap `aiplatform` asli, dan `route_parity` (butuh
+`--features test-hooks`) tidak dijalankan ulang pada putaran ini. Byte-protobuf
+dan EventStream biner tetap di eksekutornya masing-masing, bukan lewat sini.
+
+## ADR-179 — Override `stream` pasca-`chatCore`, route parity, dan batas verifikasi
+
+**Konteks.** `chatCore.js` 148-168 punya tiga override `stream` setelah keputusan
+dasar (image-gen, `deepseek-tui`, `Accept: application/json`). `routes/chat`
+hanya punya keputusan dasar (`providerRequiresStreaming || body.stream !==
+false`), jadi ketiganya hilang. `route_parity` juga belum pernah dijalankan pada
+putaran final sebelumnya.
+
+**Keputusan.**
+
+1. **Override `stream`** diekstrak ke `routes::chat::apply_stream_overrides`
+   (fungsi murni) agar urutan dan guard-nya bisa diuji tanpa registry/model row,
+   lalu dipanggil dari `attempt_with_credentials` dengan `HeaderMap` yang sudah
+   di-thread sejak awal (sebelumnya `_headers`, unused). Sumber oracle:
+   `chatCore.js` 148-168. Semantik yang dijaga, persis sumber:
+   - `getModelType(alias, model) === "imageGen"` **atau** id cocok
+     `/image|imagen|image-generation/i`, dan provider `antigravity`|`gemini-cli`
+     → `stream = false`.
+   - `detectClientTool(headers, body) === "deepseek-tui"` dan `stream !== true`
+     → `stream = false` (panel interaktif yang mengirim `stream:true` tetap SSE).
+   - `Accept: application/json` tanpa `text/event-stream`, `stream !== true`, dan
+     provider bukan `forceStream` → `stream = false`.
+2. **Usage stats pada forced-SSE** ternyata **sudah** ditulis:
+   `finish_forced_sse` memanggil `tracker.finish_non_streaming`, yang menulis
+   `record_usage` (≈ `saveUsageStats`) + `record_detail` (≈ `saveRequestDetail`,
+   ter-buffer, flush mengikuti `ObservabilityConfig`) + `record_pending`
+   (≈ `trackDone`). Tidak ada perubahan kode; yang ditambahkan hanya **tes** yang
+   membuktikan baris `usageHistory` benar-benar tertulis dari konversi SSE
+   Responses (9 prompt / 3 completion).
+3. **`toolNameMap`** tidak diubah. `sse_to_json_core` sudah memulihkan nama tool
+   (cabang chat & responses, map kosong, nama tak-dipetakan) dan
+   `claude-cloak-crosscheck.mjs` + `opencode-fingerprint-crosscheck.mjs` hijau
+   (0 failing). Wire-level cloak test tetap **tidak** dibuat karena tak ada
+   provider produksi/registry yang bisa dipakai tanpa mengarangnya — dicatat
+   sebagai batas pengujian, bukan bug.
+
+**Verifikasi (2026-11-28).**
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test -p server --features test-hooks --test route_parity` | **3 lulus / 0 gagal**; 176 route sumber ditemukan, 0 route hilang, 0 verb hilang, 4 pasangan 501 sengaja |
+| `cargo test --workspace --offline` | **2.276 lulus / 0 gagal / 160 suite** |
+| `cargo clippy --workspace --all-targets --offline -- -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| `node tests/compat/claude-cloak-crosscheck.mjs` | PASS 0 failing |
+| `node tests/compat/opencode-fingerprint-crosscheck.mjs` | PASS 0 failing |
+
+Tes baru: 3 unit (`apply_stream_overrides`: image-gen, deepseek-tui, Accept) +
+2 wire (`chat_route.rs`: deepseek-tui & Accept benar-benar mengarahkan upstream
+non-streaming, dibuktikan lewat header `Accept` yang diterima mock).
+
+**Batas (bukan parity penuh).**
+
+* **Live Google verification tidak dijalankan.** Lingkungan hanya punya
+  `CLAUDE_CODE_USE_VERTEX` / `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD` untuk
+  Claude Code sendiri — bukan project/credential uji 9Router yang eksplisit dan
+  aman. Tidak ada kredensial uji terotorisasi, jadi tidak ada request upstream.
+  Lane SA JSON / ADC / `resolveProjectId` tetap hanya terbukti lewat mock
+  loopback (`vertex_route.rs`, `refresh_handlers.rs`).
+* **Route parity ≠ handler teruji.** 176 route terdaftar dengan verb yang benar
+  (router benar-benar dijalankan) bukan bukti setiap handler berperilaku setara
+  sumber; itu ranah wire test per-fitur.
+* `route_parity` dan tes wire `test-hooks` hanya jalan dengan
+  `--features test-hooks`; run `--workspace` biasa tidak memasukkannya.

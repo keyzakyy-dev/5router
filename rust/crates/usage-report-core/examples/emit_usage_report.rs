@@ -15,7 +15,7 @@ use usage_report_core::codex_usage::{
 };
 use usage_report_core::commandcode_quota::{
     commandcode_usage_envelope as cc_envelope, normalize_plan_id as cc_plan_id, qs as cc_qs,
-    window_quota as cc_window, Fetched,
+    window_quota as cc_window,
 };
 use usage_report_core::cursor_quota::{
     add_auth_usage_quotas, add_on_demand_quota, add_plan_spend_quotas, cents_to_usd,
@@ -60,10 +60,11 @@ use usage_report_core::zed_quota::{
     format_plan_label, is_token_billing_limit, make_quota_row, parse_authenticated_user_usage,
     parse_usage_limit,
 };
+use usage_report_core::Fetched;
 use usage_report_core::{
-    antigravity_model_quota, auth_headers, balance_quota, describe_failure, gemini_bucket_quota,
-    parse_credits, parse_weekly_quota_summary, plan_quotas, remaining_percent_of, window_quota,
-    workspace_matches,
+    antigravity_model_family, antigravity_model_quota, auth_headers, balance_quota,
+    describe_failure, gemini_bucket_quota, get_antigravity_model_quota, parse_credits,
+    parse_weekly_quota_summary, plan_quotas, remaining_percent_of, window_quota, workspace_matches,
 };
 
 /// Integral f64 → JSON integer, like every other emitter branch.
@@ -350,6 +351,14 @@ fn main() {
                 "gemini" => json!({
                     "ok": gemini_bucket_quota(value("remainingFraction")),
                 }),
+                "agQuota" => json!(get_antigravity_model_quota(
+                    case.get("quotas"),
+                    case.get("model").and_then(Value::as_str)
+                )),
+                "agFamily" => match antigravity_model_family(case["model"].as_str().unwrap_or("")) {
+                    Some(f) => json!(f),
+                    None => Value::Null,
+                },
                 "anti" => json!({
                     "ok": antigravity_model_quota(
                         value("remainingFraction"),

@@ -321,3 +321,113 @@ mod tests {
         assert_eq!(ids(out), ["a", "b", "a"]);
     }
 }
+
+// ── `src/lib/network/connectionProxy.js`: `pickProxyPoolId` ──────────────────
+//
+// Rotation state is in-memory and per provider, exactly as the source's module
+// `Map`. It resets on restart, which the source documents as acceptable.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    static ROTATE_INDEX: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
+}
+
+/// `pickProxyPoolId(poolIds, strategy, providerId)`.
+///
+/// `round-robin` advances a per-provider cursor, `random` picks uniformly, and
+/// anything else (including `"none"`) takes the first id. An empty list is null.
+pub fn pick_proxy_pool_id(
+    pool_ids: &[String],
+    strategy: &str,
+    provider_id: &str,
+) -> Option<String> {
+    if pool_ids.is_empty() {
+        return None;
+    }
+    if pool_ids.len() == 1 {
+        return Some(pool_ids[0].clone());
+    }
+    match strategy {
+        "round-robin" => ROTATE_INDEX.with(|cell| {
+            let mut map = cell.borrow_mut();
+            let index = map.get(provider_id).copied().unwrap_or(0);
+            let next = (index + 1) % pool_ids.len();
+            map.insert(provider_id.to_string(), next);
+            // `state.index = (state.index + 1) % len; return poolIds[state.index]`
+            Some(pool_ids[next].clone())
+        }),
+        "random" => {
+            let index = (pseudo_random() % pool_ids.len() as u64) as usize;
+            Some(pool_ids[index].clone())
+        }
+        _ => Some(pool_ids[0].clone()),
+    }
+}
+
+/// A uniform-enough random for rotation. Not a security decision.
+fn pseudo_random() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut x = nanos ^ 0x9e37_79b9_7f4a_7c15;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    x
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn single_pool_is_always_picked() {
+        assert_eq!(
+            pick_proxy_pool_id(&ids(&["p1"]), "round-robin", "x").as_deref(),
+            Some("p1")
+        );
+        assert_eq!(pick_proxy_pool_id(&[], "round-robin", "x"), None);
+    }
+
+    #[test]
+    fn round_robin_advances_per_provider() {
+        let pools = ids(&["a", "b", "c"]);
+        assert_eq!(
+            pick_proxy_pool_id(&pools, "round-robin", "prov").as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            pick_proxy_pool_id(&pools, "round-robin", "prov").as_deref(),
+            Some("c")
+        );
+        assert_eq!(
+            pick_proxy_pool_id(&pools, "round-robin", "prov").as_deref(),
+            Some("a")
+        );
+        // A different provider has its own cursor.
+        assert_eq!(
+            pick_proxy_pool_id(&pools, "round-robin", "other").as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn none_strategy_takes_the_first() {
+        assert_eq!(
+            pick_proxy_pool_id(&ids(&["a", "b"]), "none", "p").as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            pick_proxy_pool_id(&ids(&["a", "b"]), "weird", "p").as_deref(),
+            Some("a")
+        );
+    }
+}

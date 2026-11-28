@@ -143,12 +143,251 @@ fn number_value(value: f64) -> Value {
     }
 }
 
+/// `getCodeBuddyUsage(providerId, …)` after the single POST.
+///
+/// `provider_id` only appears in the two messages that name the provider.
+pub fn codebuddy_usage_envelope(
+    provider_id: &str,
+    has_credential: bool,
+    ok: bool,
+    status: i64,
+    json: Option<&Value>,
+) -> Value {
+    if !has_credential {
+        return json!({ "message": format!("CodeBuddy ({provider_id}) credential not available.") });
+    }
+    if status == 401 || status == 403 {
+        return json!({ "message": "CodeBuddy CN credential invalid or expired." });
+    }
+    if !ok {
+        return json!({ "message": format!("CodeBuddy CN quota API error ({status}).") });
+    }
+    let Some(json) = json.filter(|v| v.is_object()) else {
+        return json!({ "message": "CodeBuddy CN quota error: unknown" });
+    };
+    if json.get("code").map(js_number_core::js_to_number) != Some(0.0) {
+        let msg = json
+            .get("msg")
+            .filter(|v| crate::js_truthy(v))
+            .map(|v| match v {
+                Value::String(text) => text.clone(),
+                other => crate::js_string(other),
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        return json!({ "message": format!("CodeBuddy CN quota error: {msg}") });
+    }
+    let data = json
+        .pointer("/data/Response/Data")
+        .filter(|v| crate::js_truthy(v));
+    let accounts = data
+        .and_then(|d| d.get("Accounts"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if accounts.is_empty() {
+        return json!({ "message": "CodeBuddy CN connected. No credit package found." });
+    }
+
+    // `cycleEndMs` — the parsed end, or +infinity when it does not parse.
+    let cycle_end_ms = |acc: &Value| -> f64 {
+        crate::reset_at_value(acc.get("CycleEndTime"))
+            .as_str()
+            .and_then(iso_ms)
+            .map(|ms| ms as f64)
+            .unwrap_or(f64::INFINITY)
+    };
+    const REFILL_GAP_MS: f64 = 2.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+    let is_refill = |acc: &Value| -> bool {
+        let ce = cycle_end_ms(acc);
+        let de = js_number_core::js_to_number(acc.get("DeductionEndTime").unwrap_or(&Value::Null));
+        ce.is_finite() && de.is_finite() && de - ce > REFILL_GAP_MS
+    };
+    let mut refills: Vec<&Value> = accounts.iter().filter(|a| is_refill(a)).collect();
+    let mut bonuses: Vec<&Value> = accounts.iter().filter(|a| !is_refill(a)).collect();
+    refills.sort_by(|a, b| {
+        cycle_end_ms(a)
+            .partial_cmp(&cycle_end_ms(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    bonuses.sort_by(|a, b| {
+        cycle_end_ms(a)
+            .partial_cmp(&cycle_end_ms(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let mut quotas = Map::new();
+    let mut seen_refill: Vec<(String, u32)> = Vec::new();
+    for acc in &refills {
+        let base = refill_cadence(Some(acc));
+        let count = match seen_refill.iter_mut().find(|(name, _)| *name == base) {
+            Some((_, count)) => {
+                *count += 1;
+                *count
+            }
+            None => {
+                seen_refill.push((base.clone(), 1));
+                1
+            }
+        };
+        let name = if count > 1 {
+            format!("{base} {count}")
+        } else {
+            base
+        };
+        let mut row = Map::new();
+        row.insert(
+            "used".into(),
+            number_value(num(
+                acc.get("CycleCapacityUsedPrecise"),
+                acc.get("CycleCapacityUsed"),
+            )),
+        );
+        row.insert(
+            "total".into(),
+            number_value(num(
+                acc.get("CycleCapacitySizePrecise"),
+                acc.get("CycleCapacitySize"),
+            )),
+        );
+        row.insert(
+            "resetAt".into(),
+            crate::reset_at_value(acc.get("CycleEndTime")),
+        );
+        row.insert("unlimited".into(), json!(false));
+        row.insert("recurring".into(), json!(true));
+        quotas.insert(name, Value::Object(row));
+    }
+    for (index, acc) in bonuses.iter().enumerate() {
+        let mut row = Map::new();
+        row.insert(
+            "used".into(),
+            number_value(num(acc.get("CapacityUsedPrecise"), acc.get("CapacityUsed"))),
+        );
+        row.insert(
+            "total".into(),
+            number_value(num(acc.get("CapacitySizePrecise"), acc.get("CapacitySize"))),
+        );
+        row.insert(
+            "resetAt".into(),
+            crate::reset_at_value(acc.get("CycleEndTime")),
+        );
+        row.insert("unlimited".into(), json!(false));
+        row.insert("recurring".into(), json!(false));
+        quotas.insert(format!("Bonus Pack {}", index + 1), Value::Object(row));
+    }
+
+    // `refills[0] || accounts[0] || {}`
+    let base_pkg = refills
+        .first()
+        .copied()
+        .or_else(|| accounts.first())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let plan = ["PackageName", "SubProductName"]
+        .iter()
+        .filter_map(|key| base_pkg.get(*key))
+        .find(|value| crate::js_truthy(value))
+        .cloned()
+        .unwrap_or_else(|| json!("CodeBuddy"));
+
+    json!({ "plan": plan, "quotas": Value::Object(quotas) })
+}
+
+/// `parseBalanceInfos`'s consumer: `getDeepseekUsage` after the balance GET.
+pub fn deepseek_usage_envelope(
+    has_key: bool,
+    ok: bool,
+    status: i64,
+    json: Option<&Value>,
+    text: Option<&str>,
+) -> Value {
+    const PLAN: &str = "DeepSeek";
+    if !has_key {
+        return json!({ "message": "DeepSeek API key not available. Add a key to view usage." });
+    }
+    if status == 401 || status == 403 {
+        return json!({ "plan": PLAN, "message": "DeepSeek authentication failed. Check the API key." });
+    }
+    if !ok {
+        let err_text = text.unwrap_or("");
+        let suffix = if err_text.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", err_text.chars().take(120).collect::<String>())
+        };
+        return json!({
+            "plan": PLAN,
+            "message": format!("DeepSeek balance API error ({status}){suffix}"),
+        });
+    }
+    let Some(data) = json.filter(|v| v.is_object()) else {
+        return json!({ "message": "DeepSeek balance response was not JSON." });
+    };
+    let balances = parse_balance_infos(Some(data));
+    if balances.is_empty() {
+        return json!({ "plan": PLAN, "message": "DeepSeek connected. No balance data returned." });
+    }
+    let is_available = data.get("is_available").and_then(Value::as_bool) == Some(true)
+        || data.get("isAvailable").and_then(Value::as_bool) == Some(true);
+    let mut quotas = Map::new();
+    for balance in &balances {
+        let currency = balance
+            .get("currency")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let total = usage_models_core::to_finite_number(balance.get("totalBalance"), 0.0).max(0.0);
+        let mut row = Map::new();
+        row.insert("used".into(), json!(0));
+        row.insert("total".into(), number_value(total));
+        row.insert(
+            "remainingPercentage".into(),
+            json!(if total > 0.0 { 100 } else { 0 }),
+        );
+        row.insert("resetAt".into(), Value::Null);
+        row.insert("unlimited".into(), json!(false));
+        row.insert("isCreditBalance".into(), json!(true));
+        row.insert("currency".into(), json!(currency));
+        quotas.insert(format!("Balance ({currency})"), Value::Object(row));
+    }
+    json!({
+        "plan": if is_available { PLAN } else { "DeepSeek (Insufficient Balance)" },
+        "quotas": Value::Object(quotas),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     // Expected values measured from the live source via
     // `tests/compat/usage-report-crosscheck.mjs`.
+
+    #[test]
+    fn refill_detection_uses_the_gap_between_cycle_and_validity() {
+        let out = codebuddy_usage_envelope(
+            "codebuddy-cn",
+            true,
+            true,
+            200,
+            Some(&json!({
+                "code": 0,
+                "data": {"Response": {"Data": {"Accounts": [
+                    {"PackageName": "Pro Plan",
+                     "CycleStartTime": "2030-01-01T00:00:00Z",
+                     "CycleEndTime": "2030-02-01T00:00:00Z",
+                     "DeductionEndTime": 1906502400000i64,
+                     "CycleCapacityUsed": 6.54, "CycleCapacitySize": 500},
+                    {"CycleStartTime": "2030-01-01T00:00:00Z",
+                     "CycleEndTime": "2030-02-01T00:00:00Z",
+                     "DeductionEndTime": 1896134400000i64,
+                     "CapacityUsed": 10, "CapacitySize": 100}
+                ]}}}
+            })),
+        );
+        assert_eq!(out["quotas"]["Monthly"]["used"], json!(6.54), "{out}");
+        assert_eq!(out["quotas"]["Bonus Pack 1"]["used"], json!(10), "{out}");
+    }
 
     #[test]
     fn num_prefers_the_precise_string_then_falls_back() {

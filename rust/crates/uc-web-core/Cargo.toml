@@ -1,0 +1,10 @@
+[package]
+name = "uc-web-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+utils-core = { path = "../utils-core" }
+[dev-dependencies]
+base64 = "0.22"

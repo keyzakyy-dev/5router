@@ -310,6 +310,71 @@ fn number_value(value: f64) -> Value {
     }
 }
 
+/// Post-fetch shaping of `getCodexUsage`.
+///
+/// `ok`/`status`/`json` are the one GET to `usage.url`; everything below the
+/// status guard is pure.
+pub fn codex_usage_envelope(ok: bool, status: i64, json: Option<&Value>) -> Value {
+    if !ok {
+        return json!({
+            "message": format!(
+                "Codex connected. Usage API temporarily unavailable ({status})."
+            ),
+        });
+    }
+    let data = json.filter(|v| v.is_object());
+    // `data.rate_limit || data.rate_limits || data.rate_limits_by_limit_id?.codex || {}`
+    let normal_rate_limit = data
+        .and_then(|d| first_truthy(d, &["rate_limit", "rate_limits"]))
+        .or_else(|| {
+            data.and_then(|d| d.get("rate_limits_by_limit_id"))
+                .filter(|v| js_truthy(v))
+                .and_then(|by_id| by_id.get("codex").filter(|v| js_truthy(v)).cloned())
+        })
+        .unwrap_or_else(|| json!({}));
+    let review_rate_limit = get_codex_review_rate_limit(data);
+    let spark_rate_limit = get_codex_spark_rate_limit(data);
+    let available_reset_credits = usage_models_core::to_finite_number(
+        data.and_then(|d| d.get("rate_limit_reset_credits"))
+            .and_then(|c| c.get("available_count")),
+        0.0,
+    )
+    .max(0.0);
+
+    let mut quotas = Map::new();
+    append_codex_quota_windows(&mut quotas, "", Some(&normal_rate_limit));
+    if let Some(review) = review_rate_limit.as_ref() {
+        append_codex_quota_windows(&mut quotas, "review", Some(review));
+    }
+    if let Some(spark) = spark_rate_limit.as_ref() {
+        append_codex_quota_windows(&mut quotas, "spark", Some(spark));
+    }
+
+    let limit_reached = |snapshot: Option<&Value>| {
+        get_codex_rate_limit_body(snapshot)
+            .and_then(|body| body.get("limit_reached").filter(|v| js_truthy(v)).cloned())
+            .unwrap_or(json!(false))
+    };
+
+    let plan = data
+        .and_then(|d| d.get("plan_type").filter(|v| js_truthy(v)).cloned())
+        .or_else(|| {
+            data.and_then(|d| d.get("summary"))
+                .filter(|v| js_truthy(v))
+                .and_then(|summary| summary.get("plan").filter(|v| js_truthy(v)).cloned())
+        })
+        .unwrap_or_else(|| json!("unknown"));
+
+    json!({
+        "plan": plan,
+        "limitReached": limit_reached(Some(&normal_rate_limit)),
+        "reviewLimitReached": limit_reached(review_rate_limit.as_ref()),
+        "sparkLimitReached": limit_reached(spark_rate_limit.as_ref()),
+        "resetCredits": { "availableCount": number_value(available_reset_credits) },
+        "quotas": Value::Object(quotas),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,7 @@
+[package]
+name = "ssrf-guard-core"
+edition.workspace = true
+version.workspace = true
+
+[dev-dependencies]
+serde_json = { workspace = true }

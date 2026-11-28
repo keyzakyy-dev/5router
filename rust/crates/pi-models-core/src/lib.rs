@@ -28,7 +28,12 @@
 
 use serde_json::{Map, Number, Value};
 
-pub const PI_PROVIDER_KEY: &str = "9router";
+/// The provider key 5Router writes into `~/.pi/agent/models.json`.
+pub const PI_PROVIDER_KEY: &str = "5router";
+/// The key earlier builds wrote. Still read so an existing config keeps working.
+pub const PI_LEGACY_PROVIDER_KEY: &str = "9router";
+/// Both spellings, in the order they are tried.
+pub const PI_PROVIDER_KEYS: [&str; 2] = [PI_PROVIDER_KEY, PI_LEGACY_PROVIDER_KEY];
 pub const PI_CONTEXT_WINDOWS: [u32; 4] = [200_000, 400_000, 600_000, 1_000_000];
 pub const PI_MAX_TOKENS: [u32; 4] = [16_000, 32_000, 64_000, 128_000];
 pub const PI_THINKING_LEVELS: [&str; 7] =
@@ -572,9 +577,12 @@ pub fn build_pi_model_entry(id: &str, caps: &Value) -> Value {
 /// keyed by `String(entry.id)` — `"undefined"` when the id is missing, exactly
 /// as the JS object key comes out — while `ids` carries `null` for it.
 pub fn read_pi_models(cfg: &Value) -> Option<Value> {
-    let list = get(cfg, "providers")
-        .and_then(|p| get(p, PI_PROVIDER_KEY))
-        .and_then(|p| get(p, "models"))?;
+    // Both spellings: the rebrand's own, then the one earlier builds wrote.
+    let list = get(cfg, "providers").and_then(|p| {
+        PI_PROVIDER_KEYS
+            .iter()
+            .find_map(|key| get(p, key).and_then(|entry| get(entry, "models")))
+    })?;
     let Value::Array(items) = list else {
         return None;
     };

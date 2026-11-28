@@ -9,8 +9,8 @@
 
 use serde_json::{json, Value};
 use tool_call_core::{
-    default_claude_tool_type, generate_tool_call_id, get_tool_call_ids, has_tool_results,
-    should_default_claude_tool_type,
+    default_claude_tool_type, ensure_tool_call_ids, fix_missing_tool_responses,
+    generate_tool_call_id, get_tool_call_ids, has_tool_results, should_default_claude_tool_type,
 };
 
 fn parse(raw: &str) -> Value {
@@ -37,6 +37,16 @@ fn one(args: &[String]) -> Value {
             &parse(&args[3]),
             &parse(&args[4])
         )),
+        Some("ensure-ids") if args.len() == 2 => {
+            let mut body = parse(&args[1]);
+            ensure_tool_call_ids(&mut body);
+            body
+        }
+        Some("fix-missing") if args.len() == 2 => {
+            let mut body = parse(&args[1]);
+            fix_missing_tool_responses(&mut body);
+            body
+        }
         _ => {
             eprintln!("usage: emit [gen-id <msg> <tc> <name> | ids <msg> | results <msg> <ids> | claude-type <tools> | should-claude-type <provider> <fmt> <tools> <providers>]");
             std::process::exit(64)

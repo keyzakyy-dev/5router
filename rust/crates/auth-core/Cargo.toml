@@ -1,0 +1,13 @@
+[package]
+name = "auth-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+rand = "0.8"
+jsonwebtoken = "9"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -9,6 +9,30 @@ version = "0.1.0"
 [workspace.dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+# gzip for the SPA asset path (ADR-159); `next start` compresses by default.
+flate2 = "1"
 hmac = "0.12"
 hex = "0.4"
+# Xiaomi MiMo ECDH callback: reconstructable X25519 (ring's agreement API is
+# ephemeral-only, the source stores the private key between authorize and
+# callback).
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
+aes-gcm = "0.10"
 regex = "1"
+# Phase 2 (ADR-111). `bundled` compiles SQLite in, so the binary never depends on
+# a system libsqlite3; it is the single driver the adapter chain collapses to.
+rusqlite = { version = "0.37", features = ["bundled"] }
+# uuid v4 for row ids — the source's `uuidv4()`; the format must stay uuid v4.
+uuid = { version = "1", features = ["v4"] }
+# Local-time civil dates (usageDaily.dateKey, backup timestampSlug). JS uses
+# getFullYear/getMonth/getDate, which are local; chrono's Local is the same rule.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tempfile = "3"
+# Phase 3 (ADR-115): the server runtime. axum 0.8 + tokio 1; tower-http for
+# tracing/limits. reqwest is TLS-via-rustls only — the source's undici uses the
+# system trust store, and rustls-webpki with `rustls-tls-native-roots` matches it.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "fs", "process", "io-util"] }
+axum = { version = "0.8", features = ["macros", "http1", "ws"] }
+tower = "0.5"
+http = "1"
+bytes = "1"

@@ -1,0 +1,11 @@
+[package]
+name = "executor-runtime"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+executor-core = { path = "../executor-core" }
+js-number-core = { path = "../js-number-core" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "stream", "http2", "charset"] }
+tokio = { workspace = true }

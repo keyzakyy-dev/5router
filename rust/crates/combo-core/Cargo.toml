@@ -1,0 +1,14 @@
+[package]
+name = "combo-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+config-core = { path = "../config-core" }
+capabilities-core = { path = "../capabilities-core" }
+formats-core = { path = "../formats-core" }
+finish-reason-core = { path = "../finish-reason-core" }
+schema-translator = { path = "../schema-translator" }
+error-core = { path = "../error-core" }
+sse-framing-core = { path = "../sse-framing-core" }

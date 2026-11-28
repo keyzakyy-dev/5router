@@ -7,12 +7,12 @@ export const APP_CONFIG = {
   version: pkg.version,
 };
 
-// External URLs stay pointed at the services that actually exist. 5Router has
-// no public repo or donate endpoint yet, so these keep the upstream host rather
-// than linking a domain that does not resolve. Swap both when the 5Router repo
-// and site exist.
+// The changelog is this project's own `CHANGELOG.md`, so it points at the
+// 5Router repository. 5Router has no donate endpoint yet, so `donateUrl` keeps
+// the upstream host rather than linking a domain that does not resolve; swap it
+// once a 5Router donation endpoint exists.
 export const GITHUB_CONFIG = {
-  changelogUrl: "https://raw.githubusercontent.com/decolua/9router/refs/heads/master/CHANGELOG.md",
+  changelogUrl: "https://raw.githubusercontent.com/keyzakyy-dev/5router/refs/heads/master/CHANGELOG.md",
   donateUrl: "https://9router.com/api/donate",
 };
 

@@ -7,7 +7,7 @@ gambar, font, urutan elemen, jarak, warna, animasi, `<title>`, favicon tidak ber
 ## Ringkasan: komponen asli 0 diubah
 
 ```
-$ diff -rq /home/keyzakyy/Documents/Rustrouter/src src   # src = web/src, tanpa api/ dan shims
+$ diff -rq <repo>/src src   # src = web/src, tanpa api/ dan shims
 Only in src/app: api      # route handler — bukan bagian UI, tidak disalin
 Only in src: dashboardGuard.js  instrumentation.js  lib/  mitm/  models/  proxy.js  sse/   # server-only
 Only in web/src: main.jsx  shims/

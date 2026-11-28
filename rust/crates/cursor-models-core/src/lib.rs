@@ -15,6 +15,8 @@
 //! family (Cursor chat is transport-bound).
 
 pub mod protobuf;
+pub mod protobuf_decode;
+pub mod protobuf_encode;
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};

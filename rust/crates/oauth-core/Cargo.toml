@@ -1,0 +1,10 @@
+[package]
+name = "oauth-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+base64 = "0.22"
+provider-registry = { path = "../provider-registry" }

@@ -93,7 +93,7 @@ fn main() {
     let cases: Vec<(&str, &str)> = vec![
         // The actual file, so the case cannot rot independently of it.
         ("realFile", include_str!("../../../../package.json")),
-        ("string", r#"{"version":"0.5.123"}"#),
+        ("string", r#"{"version":"1.0.0"}"#),
         ("nonSemverString", r#"{"version":"abc"}"#),
         ("vPrefixed", r#"{"version":"v1"}"#),
         ("emptyString", r#"{"version":""}"#),

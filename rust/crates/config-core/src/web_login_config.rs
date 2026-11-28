@@ -237,7 +237,24 @@ fn source_value(
     local_storage: &std::collections::BTreeMap<String, String>,
 ) -> Option<String> {
     if source.kind == "cookie" {
-        cookies.get(source.name).cloned()
+        // `findCookieValue` — NextAuth/Supabase split a large value into
+        // `.0`, `.1`, … chunks, so a missing direct hit falls back to joining
+        // them from index 0 until the first gap.
+        if let Some(direct) = cookies.get(source.name) {
+            return Some(direct.clone());
+        }
+        let prefix = format!("{}.", source.name);
+        let mut joined = String::new();
+        let mut index = 0usize;
+        while let Some(chunk) = cookies.get(&format!("{prefix}{index}")) {
+            joined.push_str(chunk);
+            index += 1;
+        }
+        if joined.is_empty() {
+            None
+        } else {
+            Some(joined)
+        }
     } else {
         local_storage.get(source.name).cloned()
     }
@@ -320,6 +337,47 @@ pub fn config_to_json(config: &WebLoginConfig) -> Value {
     Value::Object(map)
 }
 
+#[cfg(test)]
+mod chunk_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn jar(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_split_session_token_is_joined_from_index_zero() {
+        let config = get_web_login_config("chatgpt-web").expect("config");
+        let cookies = jar(&[
+            ("__Secure-next-auth.session-token.0", "abc"),
+            ("__Secure-next-auth.session-token.1", "def"),
+            ("__Secure-next-auth.session-token.2", "ghi"),
+        ]);
+        assert!(is_source_ready(config, &cookies, &BTreeMap::new()));
+    }
+
+    #[test]
+    fn a_direct_value_wins_over_chunks() {
+        let config = get_web_login_config("chatgpt-web").expect("config");
+        let cookies = jar(&[
+            ("__Secure-next-auth.session-token", "direct"),
+            ("__Secure-next-auth.session-token.0", "chunk"),
+        ]);
+        assert!(is_source_ready(config, &cookies, &BTreeMap::new()));
+    }
+
+    #[test]
+    fn a_gap_stops_the_join_so_a_partial_token_is_not_ready() {
+        let config = get_web_login_config("chatgpt-web").expect("config");
+        // `.0` missing means nothing joins at all.
+        let cookies = jar(&[("__Secure-next-auth.session-token.1", "def")]);
+        assert!(!is_source_ready(config, &cookies, &BTreeMap::new()));
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

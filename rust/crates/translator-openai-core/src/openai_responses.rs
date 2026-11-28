@@ -919,6 +919,208 @@ fn flush_events(state: &mut ResponsesState) -> Vec<ResponsesEvent> {
 }
 
 // ---------------------------------------------------------------------------
+// Non-streaming: Chat Completions body → Responses body
+// ---------------------------------------------------------------------------
+
+/// `extractCustomToolInput(argumentsValue)` — the raw freeform input a custom
+/// tool was called with, or the arguments text unchanged.
+fn extract_custom_tool_input_value(arguments_value: Option<&Value>) -> String {
+    let arguments_text = match arguments_value {
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => js_json_stringify(other),
+        None => js_json_stringify(&json!({})),
+    };
+    match serde_json::from_str::<Value>(&arguments_text) {
+        Ok(parsed) => match parsed.get("input") {
+            Some(Value::String(input)) => input.clone(),
+            _ => arguments_text,
+        },
+        Err(_) => arguments_text,
+    }
+}
+
+/// `openAICompletionToResponses(responseBody, customToolNames)` — the JSON half
+/// of the `openai:openai-responses` response pair (`nonStreamingHandler.js`).
+///
+/// `chatCompletionToResponses` in `sseToJsonHandler.js` is the same body with a
+/// fixed `status: "completed"`; [`status_from_finish`] selects between them.
+///
+/// Returns the body unchanged when it carries no `choices[0]`.
+pub fn openai_completion_to_responses(
+    response_body: &Value,
+    custom_tool_names: &[String],
+    now_ms: i64,
+    status_from_finish: bool,
+) -> Value {
+    let Some(choice) = response_body.get("choices").and_then(|c| c.get(0)).cloned() else {
+        return response_body.clone();
+    };
+    let message = choice.get("message").cloned().unwrap_or_else(|| json!({}));
+    let mut output: Vec<Value> = Vec::new();
+
+    let reasoning = message
+        .get("reasoning_content")
+        .filter(|v| js_truthy(v))
+        .or_else(|| message.get("reasoning").filter(|v| js_truthy(v)));
+    if let Some(Value::String(text)) = reasoning {
+        if !text.is_empty() {
+            output.push(json!({
+                "type": RESPONSES_ITEM_REASONING,
+                "summary": [{"type": RESPONSES_ITEM_SUMMARY_TEXT, "text": text}],
+            }));
+        }
+    }
+
+    if let Some(Value::String(text)) = message.get("content") {
+        if !text.is_empty() {
+            output.push(json!({
+                "type": RESPONSES_ITEM_MESSAGE,
+                "role": ROLE_ASSISTANT,
+                "content": [{"type": RESPONSES_ITEM_OUTPUT_TEXT, "text": text, "annotations": []}],
+            }));
+        }
+    }
+
+    for tc in message
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+    {
+        let function = tc.get("function").cloned().unwrap_or_else(|| json!({}));
+        let name = function
+            .get("name")
+            .filter(|v| js_truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!(""));
+        let custom = name
+            .as_str()
+            .is_some_and(|n| !n.is_empty() && custom_tool_names.iter().any(|c| c == n));
+        let id = tc
+            .get("id")
+            .filter(|v| js_truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!(""));
+        let mut item = Map::new();
+        item.insert(
+            "type".into(),
+            json!(if custom {
+                RESPONSES_ITEM_CUSTOM_TOOL_CALL
+            } else {
+                RESPONSES_ITEM_FUNCTION_CALL
+            }),
+        );
+        item.insert(
+            "id".into(),
+            json!(format!(
+                "{}_{}",
+                if custom { "ctc" } else { "fc" },
+                js_number_core::js_string(&id)
+            )),
+        );
+        item.insert("call_id".into(), id.clone());
+        item.insert("name".into(), name);
+        if custom {
+            item.insert(
+                "input".into(),
+                json!(extract_custom_tool_input_value(function.get("arguments"))),
+            );
+        } else {
+            let arguments = match function.get("arguments") {
+                Some(Value::String(s)) => s.clone(),
+                Some(other) => js_json_stringify(other),
+                None => js_json_stringify(&json!({})),
+            };
+            item.insert("arguments".into(), json!(arguments));
+        }
+        output.push(Value::Object(item));
+    }
+
+    let usage = response_body
+        .get("usage")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let field = |a: &str, b: &str| {
+        usage
+            .get(a)
+            .filter(|v| js_truthy(v))
+            .or_else(|| usage.get(b).filter(|v| js_truthy(v)))
+            .cloned()
+            .unwrap_or_else(|| json!(0))
+    };
+    let prompt = field("prompt_tokens", "input_tokens");
+    let completion = field("completion_tokens", "output_tokens");
+    let total = usage
+        .get("total_tokens")
+        .filter(|v| js_truthy(v))
+        .cloned()
+        .unwrap_or_else(|| {
+            let sum =
+                js_number_core::js_to_number(&prompt) + js_number_core::js_to_number(&completion);
+            if sum.fract() == 0.0 && sum.abs() < 9e15 {
+                json!(sum as i64)
+            } else {
+                json!(sum)
+            }
+        });
+
+    let finish_reason = choice.get("finish_reason").and_then(Value::as_str);
+    // `nonStreamingHandler` maps `tool_calls`/`stop` to `completed` and keeps any
+    // other reason; `sseToJsonHandler` always writes `completed`.
+    let status = if status_from_finish {
+        "completed".to_string()
+    } else {
+        match finish_reason {
+            Some("tool_calls") | Some("stop") => "completed".to_string(),
+            Some(other) => other.to_string(),
+            None => "completed".to_string(),
+        }
+    };
+
+    let raw_id = response_body
+        .get("id")
+        .filter(|v| js_truthy(v))
+        .map(js_number_core::js_string)
+        .unwrap_or_default();
+    let id = format!("resp_{raw_id}");
+    // `/^resp_chatcmpl-/` → `resp_`: the doubled prefix collapses.
+    let id = id.replacen("resp_chatcmpl-", "resp_", 1);
+
+    let mut response = Map::new();
+    response.insert("id".into(), json!(id));
+    response.insert("object".into(), json!("response"));
+    response.insert(
+        "created_at".into(),
+        response_body
+            .get("created")
+            .filter(|v| js_truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!(now_ms.div_euclid(1000))),
+    );
+    response.insert(
+        "model".into(),
+        response_body
+            .get("model")
+            .filter(|v| js_truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!(MODEL_FALLBACK)),
+    );
+    response.insert("status".into(), json!(status));
+    response.insert("background".into(), json!(false));
+    response.insert("error".into(), Value::Null);
+    response.insert("output".into(), Value::Array(output));
+    response.insert(
+        "usage".into(),
+        json!({
+            "input_tokens": prompt,
+            "output_tokens": completion,
+            "total_tokens": total,
+        }),
+    );
+    Value::Object(response)
+}
+
+// ---------------------------------------------------------------------------
 // Responses API → Chat Completions
 // ---------------------------------------------------------------------------
 

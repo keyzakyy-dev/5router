@@ -1,0 +1,11 @@
+[package]
+name = "token-refresh-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+provider-registry = { path = "../provider-registry" }
+oauth-core = { path = "../oauth-core" }
+error-core = { path = "../error-core" }
+chrono = { workspace = true }

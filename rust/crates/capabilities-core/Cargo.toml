@@ -1,0 +1,11 @@
+[package]
+name = "capabilities-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+regex = { workspace = true }
+schema-translator = { path = "../schema-translator" }
+provider-registry = { path = "../provider-registry" }
+formats-core = { path = "../formats-core" }
