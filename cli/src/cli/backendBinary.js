@@ -2,7 +2,7 @@
 //
 // Order:
 //   1. FIVERROUTER_BACKEND_BIN      — explicit path
-//   2. @5router/<platform> package  — bundled by npm via optionalDependencies
+//   2. @keyzakyy/5router-<platform> — bundled by npm via optionalDependencies
 //   3. <pkg>/app/bin/server         — a self-contained CLI build
 //   4. <repo>/rust/target/{release,debug}/server — source checkout
 //   5. ~/.5router/bin/server-<ver>  — downloaded from the GitHub release
@@ -35,11 +35,11 @@ const PLATFORM_ASSETS = {
 };
 
 const PACKAGE_NAMES = {
-  "linux-x64": "@5router/linux-x64",
-  "linux-arm64": "@5router/linux-arm64",
-  "darwin-x64": "@5router/darwin-x64",
-  "darwin-arm64": "@5router/darwin-arm64",
-  "win32-x64": "@5router/win32-x64",
+  "linux-x64": "@keyzakyy/5router-linux-x64",
+  "linux-arm64": "@keyzakyy/5router-linux-arm64",
+  "darwin-x64": "@keyzakyy/5router-darwin-x64",
+  "darwin-arm64": "@keyzakyy/5router-darwin-arm64",
+  "win32-x64": "@keyzakyy/5router-win32-x64",
 };
 
 function assetName() {
@@ -127,7 +127,7 @@ function parseSums(text) {
   return out;
 }
 
-/// Path exported by the installed `@5router/<platform>` package, if present.
+/// Path exported by the installed `@keyzakyy/5router-<platform>` package, if present.
 ///
 /// `require.resolve` is used rather than a hardcoded path so npm's nested layout
 /// (`<prefix>/lib/node_modules/5router/node_modules/@5router/...`) resolves the

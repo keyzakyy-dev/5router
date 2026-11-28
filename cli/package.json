@@ -53,10 +53,13 @@
     "brace-expansion": "^5.0.13"
   },
   "optionalDependencies": {
-    "@5router/linux-x64": "0.1.0",
-    "@5router/linux-arm64": "0.1.0",
-    "@5router/darwin-x64": "0.1.0",
-    "@5router/darwin-arm64": "0.1.0",
-    "@5router/win32-x64": "0.1.0"
+    "@keyzakyy/5router-linux-x64": "0.1.0",
+    "@keyzakyy/5router-linux-arm64": "0.1.0",
+    "@keyzakyy/5router-darwin-x64": "0.1.0",
+    "@keyzakyy/5router-darwin-arm64": "0.1.0",
+    "@keyzakyy/5router-win32-x64": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
