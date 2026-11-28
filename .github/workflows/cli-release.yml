@@ -202,24 +202,37 @@ jobs:
             exit 0
           fi
           printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$HOME/.npmrc"
-          # --dry-run first: a version that already exists on the registry (a
-          # re-run, or one platform published by hand) must not abort the rest.
+          # Ask the registry whether this exact version already exists. `npm
+          # publish --dry-run` does NOT check the registry, so it cannot tell an
+          # existing version from a new one (a hand-published package or a
+          # workflow re-run would still abort the loop).
+          already_published() {
+            local name="$1" version="$2"
+            local got
+            got="$(npm view "${name}@${version}" version 2>/dev/null | tr -d '"' | tr -d '\n')" || return 1
+            [[ "$got" == "$version" ]]
+          }
+
           for dir in npm/*/; do
-            echo "publishing $dir"
-            if ( cd "$dir" && npm publish --dry-run --access public >/dev/null 2>&1 ); then
-              ( cd "$dir" && npm publish --access public )
-            else
-              echo "  already published at this version — skipping"
+            name="$(node -p "require(\"./$dir/package.json\").name")"
+            version="$(node -p "require(\"./$dir/package.json\").version")"
+            if already_published "$name" "$version"; then
+              echo "$name@$version already published — skipping"
+              continue
             fi
+            echo "publishing $dir"
+            ( cd "$dir" && npm publish --access public )
           done
 
           # The main package last: it depends on the platform packages above.
-          echo "publishing 5router"
           ( cd cli && npm run build )
-          if ( cd cli && npm publish --dry-run >/dev/null 2>&1 ); then
-            ( cd cli && npm publish )
+          main_name="$(node -p "require(\"./cli/package.json\").name")"
+          main_version="$(node -p "require(\"./cli/package.json\").version")"
+          if already_published "$main_name" "$main_version"; then
+            echo "$main_name@$main_version already published — skipping"
           else
-            echo "  5router already published at this version — skipping"
+            echo "publishing $main_name"
+            ( cd cli && npm publish )
           fi
 
       # A re-run of the same tag replaces the assets rather than failing.
