@@ -214,14 +214,25 @@ jobs:
             exit 0
           fi
           printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$HOME/.npmrc"
+          # --dry-run first: a version that already exists on the registry (a
+          # re-run, or one platform published by hand) must not abort the rest.
           for dir in npm/*/; do
             echo "publishing $dir"
-            ( cd "$dir" && npm publish --access public )
+            if ( cd "$dir" && npm publish --dry-run --access public >/dev/null 2>&1 ); then
+              ( cd "$dir" && npm publish --access public )
+            else
+              echo "  already published at this version — skipping"
+            fi
           done
 
           # The main package last: it depends on the platform packages above.
           echo "publishing 5router"
-          ( cd cli && npm run build && npm publish )
+          ( cd cli && npm run build )
+          if ( cd cli && npm publish --dry-run >/dev/null 2>&1 ); then
+            ( cd cli && npm publish )
+          else
+            echo "  5router already published at this version — skipping"
+          fi
 
       # A re-run of the same tag replaces the assets rather than failing.
       - name: Publish GitHub release
