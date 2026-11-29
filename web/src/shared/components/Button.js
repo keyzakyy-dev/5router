@@ -2,6 +2,8 @@
 
 import { cn } from "@/shared/utils/cn";
 
+import Icon from "@/shared/components/Icon";
+
 const variants = {
   primary: "bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted",
   secondary: "bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50",
@@ -44,13 +46,13 @@ export default function Button({
       {...props}
     >
       {loading ? (
-        <span className={cn("material-symbols-outlined animate-spin", size === "xs" ? "text-[14px]" : "text-[18px]")}>progress_activity</span>
+        <Icon name="progress_activity" className={cn("animate-spin", size === "xs" ? "text-[14px]" : "text-[18px]")} />
       ) : icon ? (
-        <span className={cn("material-symbols-outlined", size === "xs" ? "text-[14px]" : "text-[18px]")}>{icon}</span>
+        <Icon name={icon} className={cn("", size === "xs" ? "text-[14px]" : "text-[18px]")} />
       ) : null}
       {children}
       {iconRight && !loading && (
-        <span className={cn("material-symbols-outlined", size === "xs" ? "text-[14px]" : "text-[18px]")}>{iconRight}</span>
+        <Icon name={iconRight} className={cn("", size === "xs" ? "text-[14px]" : "text-[18px]")} />
       )}
     </button>
   );

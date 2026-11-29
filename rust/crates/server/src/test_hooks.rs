@@ -142,3 +142,32 @@ impl Drop for UsageUrlGuard {
         *USAGE_URL.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
+
+static COPILOT_URL: Mutex<Option<String>> = Mutex::new(None);
+
+/// The Copilot-token exchange override in force, if any.
+pub fn copilot_url() -> Option<String> {
+    COPILOT_URL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Redirect the GitHub Copilot token exchange for this process until the guard
+/// drops. Same process-wide caveat as [`token_url_override`].
+#[must_use = "the override is cleared when the guard drops; bind it to a named \
+              variable (e.g. `let _hook = ...`) and keep it alive while the \
+              override is needed"]
+pub fn copilot_url_override(url: impl Into<String>) -> CopilotUrlGuard {
+    *COPILOT_URL.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.into());
+    CopilotUrlGuard
+}
+
+/// Clears the Copilot override on drop.
+pub struct CopilotUrlGuard;
+
+impl Drop for CopilotUrlGuard {
+    fn drop(&mut self) {
+        *COPILOT_URL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}

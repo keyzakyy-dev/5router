@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::State;
+use axum::extract::{OriginalUri, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -37,11 +37,17 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new().route("/systemone", post(systemone).options(options))
 }
 
-async fn options() -> Response {
-    let mut res = StatusCode::NO_CONTENT.into_response();
-    for (name, value) in crate::routes::chat::cors_headers() {
-        res.headers_mut().insert(name, value.parse().unwrap());
-    }
+pub(crate) async fn options() -> Response {
+    // `route.js` answers only `POST, OPTIONS` (and 200, not 204).
+    let mut res = StatusCode::OK.into_response();
+    res.headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().unwrap());
+    res.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        "POST, OPTIONS".parse().unwrap(),
+    );
+    res.headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "*".parse().unwrap());
     res
 }
 
@@ -131,6 +137,7 @@ pub fn build_url(override_url: Option<&str>, cfg: &Value) -> Option<String> {
 
 pub(crate) async fn systemone(
     State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -172,16 +179,6 @@ pub(crate) async fn systemone(
         return error_response(StatusCode::BAD_REQUEST, "Invalid model format");
     };
 
-    let access = crate::key_access::context(&state, &headers, None);
-    if let Some(res) = crate::key_access::enforce_resolved(
-        access.as_ref(),
-        model_str,
-        Some(&provider),
-        Some(&model),
-    ) {
-        return res;
-    }
-
     // A custom model may map this provider/model to a different upstream
     // selector (Cloudflare takes a short name, not the full id).
     let custom_upstream = custom_upstream_model_id(&state, &provider, &model);
@@ -206,15 +203,42 @@ pub(crate) async fn systemone(
         return error_response(StatusCode::BAD_REQUEST, message);
     }
 
+    // `enforceKeyAccessResolved` — after the payload check, before credentials.
+    let access = crate::key_access::context(&state, &headers, None);
+    if let Some(res) = crate::key_access::enforce_resolved(
+        access.as_ref(),
+        model_str,
+        Some(&provider),
+        Some(&model),
+    ) {
+        return res;
+    }
+
     let cfg = provider_registry::media_config(&provider_id)
         .and_then(|m| m.get("systemoneConfig").cloned())
         .unwrap_or(Value::Null);
 
-    let selections =
-        match get_provider_credentials(&state, &provider, &[], Some(&model), Some(&model)) {
-            Ok(Some(Selection::Credentials(creds))) => {
-                // `checkAndRefreshToken` runs before the upstream call in
-                // `systemone.js:133` / `systemoneRouter.js:65`; without it this
+    // Credential + fallback loop (`systemone.js:108-174`): a failing account is
+    // marked and the next one tried; the last failure answers when none is left.
+    let mut excluded: Vec<String> = Vec::new();
+    let mut last_error: Option<String> = None;
+    let mut last_status: Option<u16> = None;
+
+    loop {
+        let selection = match get_provider_credentials(
+            &state,
+            &provider,
+            &excluded,
+            Some(&model),
+            Some(&model),
+        ) {
+            Ok(s) => s,
+            Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        };
+
+        let creds = match selection {
+            Some(Selection::Credentials(creds)) => {
+                // `checkAndRefreshToken` (`systemone.js:133`): without it this
                 // route forwards a token the provider already considers stale.
                 // An API-key connection has no refresh token, so the helper
                 // returns it untouched.
@@ -224,55 +248,146 @@ pub(crate) async fn systemone(
                 .await;
                 fresh
             }
-            Ok(Some(Selection::AllRateLimited(info))) => {
-                return error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    &format!(
-                        "[{provider}/{model}] {}",
-                        info.last_error.unwrap_or_else(|| "Unavailable".into())
-                    ),
-                )
+            Some(Selection::AllRateLimited(info)) => {
+                // `lastError || credentials.lastError || "Unavailable"`, with
+                // `lastStatus || Number(lastErrorCode) || 503`.
+                let message = last_error
+                    .clone()
+                    .or_else(|| info.last_error.clone())
+                    .unwrap_or_else(|| "Unavailable".to_string());
+                let status = last_status
+                    .or(info.last_error_code)
+                    .unwrap_or(StatusCode::SERVICE_UNAVAILABLE.as_u16());
+                return unavailable(&provider, &model, info, &message, status);
             }
-            Ok(None) => {
+            None => {
+                if excluded.is_empty() {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        &format!("No credentials for provider: {provider}"),
+                    );
+                }
                 return error_response(
-                    StatusCode::BAD_REQUEST,
-                    &format!("No credentials for provider: {provider}"),
-                )
+                    StatusCode::from_u16(
+                        last_status.unwrap_or(StatusCode::SERVICE_UNAVAILABLE.as_u16()),
+                    )
+                    .unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+                    last_error.as_deref().unwrap_or("All accounts unavailable"),
+                );
             }
-            Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
         };
 
-    let override_url = selections
+        let connection_id = creds
+            .get("connectionId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        match attempt(
+            &state,
+            &provider,
+            &provider_id,
+            &model,
+            &upstream_model,
+            &cfg,
+            &body,
+            &creds,
+        )
+        .await
+        {
+            Ok(payload) => {
+                // `onRequestSuccess` → `clearAccountError` (`systemone.js:140-142`).
+                if !connection_id.is_empty() {
+                    let _ = crate::chat::accounts::clear_account_error(
+                        &state,
+                        Some(&connection_id),
+                        &creds,
+                        Some(&model),
+                    );
+                }
+                record_usage(&state, &provider, &model, &creds, &payload, uri.path());
+                return with_cors(
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            serde_json::to_string(&payload).unwrap_or_default(),
+                        ))
+                        .unwrap(),
+                );
+            }
+            Err((status, message)) => {
+                let should_fallback = crate::chat::accounts::mark_account_unavailable(
+                    &state,
+                    Some(&connection_id),
+                    status,
+                    Some(&message),
+                    Some(&provider_id),
+                    Some(&model),
+                    None,
+                )
+                .unwrap_or(false);
+                if should_fallback {
+                    excluded.push(connection_id);
+                    last_error = Some(message);
+                    last_status = Some(status);
+                    continue;
+                }
+                return error_response(
+                    StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+                    &message,
+                );
+            }
+        }
+    }
+}
+
+/// One upstream attempt with already-resolved credentials — `handleSystemoneCore`
+/// (`systemoneCore.js:68-172`). An error carries the provider status plus the
+/// `formatProviderError` text, so the caller can decide on fallback.
+#[allow(clippy::too_many_arguments)]
+async fn attempt(
+    state: &Arc<AppState>,
+    provider: &str,
+    provider_id: &str,
+    model: &str,
+    upstream_model: &str,
+    cfg: &Value,
+    body: &Value,
+    creds: &Value,
+) -> Result<Value, (u16, String)> {
+    let override_url = creds
         .pointer("/providerSpecificData/baseUrl")
         .and_then(Value::as_str);
-    let Some(mut target_url) = build_url(override_url, &cfg) else {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            &format!("Provider '{provider}' does not support System One."),
-        );
+    let Some(mut target_url) = build_url(override_url, cfg) else {
+        return Err((
+            400,
+            format!("Provider '{provider}' does not support System One."),
+        ));
     };
 
     // Cloudflare-style endpoints embed the account and model in the path.
     if target_url.contains("{accountId}") {
-        let Some(account_id) = selections
+        let Some(account_id) = creds
             .pointer("/providerSpecificData/accountId")
             .and_then(Value::as_str)
             .filter(|a| !a.is_empty())
         else {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                &format!("Provider '{provider}' requires accountId in providerSpecificData."),
-            );
+            return Err((
+                400,
+                format!("Provider '{provider}' requires accountId in providerSpecificData."),
+            ));
         };
         target_url = target_url.replace("{accountId}", account_id);
     }
+    // `targetUrl.replace(/\{model\}/g, model)` — every occurrence.
     if target_url.contains("{model}") {
-        target_url = target_url.replace("{model}", &model);
+        target_url = target_url.replace("{model}", model);
     }
 
-    let token = selections
+    let token = creds
         .get("apiKey")
-        .or_else(|| selections.get("accessToken"))
+        .or_else(|| creds.get("accessToken"))
         .and_then(Value::as_str)
         .filter(|t| !t.is_empty());
 
@@ -281,10 +396,15 @@ pub(crate) async fn systemone(
         obj.insert("model".into(), json!(upstream_model));
     }
 
+    let timeout_ms = config_core::defaults::env_ms(
+        std::env::var("FETCH_CONNECT_TIMEOUT_MS").ok().as_deref(),
+        config_core::defaults::FETCH_CONNECT_TIMEOUT_MS_DEFAULT,
+    )
+    .max(1) as u64;
     let mut request = state
         .http
         .post(&target_url)
-        .timeout(Duration::from_secs(60))
+        .timeout(Duration::from_millis(timeout_ms))
         .header(header::CONTENT_TYPE, "application/json")
         .body(serde_json::to_string(&request_body).unwrap_or_default());
     if let Some(token) = token {
@@ -298,7 +418,7 @@ pub(crate) async fn systemone(
         }
     }
     // Zen lanes expect the official client session header.
-    if matches!(provider_id.as_str(), "opencode" | "opencode-zen") {
+    if matches!(provider_id, "opencode" | "opencode-zen") {
         request = request.header("x-opencode-session", opencode_session_id());
     }
 
@@ -306,49 +426,71 @@ pub(crate) async fn systemone(
         Ok(res) => res,
         Err(e) => {
             let err = error_core::JsError::new(e.to_string());
-            return error_response(
-                StatusCode::BAD_GATEWAY,
-                &error_core::format_provider_error(&err, Some("502")),
-            );
+            return Err((502, error_core::format_provider_error(&err, Some("502"))));
         }
     };
 
     let status = upstream.status();
     let text = upstream.text().await.unwrap_or_default();
     if !status.is_success() {
-        let message = summarize_upstream_error(&text);
-        return error_response(
-            StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
-            &format!("[{provider}/{model}] {message}"),
-        );
+        // `parseUpstreamError` → `formatProviderError(new Error(message), …,
+        // statusCode)` = `[{status}]: {message}`.
+        let message = crate::routes::media_v1::upstream_error_message(&text, status.as_u16());
+        let err = error_core::JsError::new(message);
+        return Err((
+            status.as_u16(),
+            error_core::format_provider_error(&err, Some(&status.as_u16().to_string())),
+        ));
     }
 
-    let mut payload: Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(_) => {
-            return error_response(
-                StatusCode::BAD_GATEWAY,
-                &format!("Invalid JSON response from {provider}"),
-            )
-        }
-    };
+    let mut payload: Value = serde_json::from_str(&text)
+        .map_err(|_| (502, format!("Invalid JSON response from {provider}")))?;
 
     // Cloudflare's REST API wraps the answer as { result, success, errors }.
     if payload.pointer("/result/answers").is_some() && payload.get("answers").is_none() {
         payload = payload["result"].clone();
     }
+    Ok(payload)
+}
 
-    record_usage(&state, &provider, &model, &selections, &payload);
-
-    with_cors(
-        Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_string(&payload).unwrap_or_default(),
-            ))
-            .unwrap(),
+/// `unavailableResponse(...)` — `retry-after` header plus the human hint folded
+/// into the message (`systemone.js:121`).
+fn unavailable(
+    provider: &str,
+    model: &str,
+    info: crate::chat::accounts::AllRateLimited,
+    message: &str,
+    status: u16,
+) -> Response {
+    let body_message = format!("[{provider}/{model}] {message}");
+    let now = chrono::Utc::now().timestamp_millis();
+    let Ok(out) = error_core::unavailable_response(
+        status,
+        &body_message,
+        &info.retry_after,
+        &info.retry_after_human,
+        &[],
+        now,
+    ) else {
+        return error_response(
+            StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+            &body_message,
+        );
+    };
+    let mut res = (
+        StatusCode::from_u16(out.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+        axum::Json(out.body),
     )
+        .into_response();
+    for (name, value) in &out.headers {
+        if let (Ok(name), Ok(value)) = (
+            name.parse::<header::HeaderName>(),
+            value.parse::<header::HeaderValue>(),
+        ) {
+            res.headers_mut().insert(name, value);
+        }
+    }
+    with_cors(res)
 }
 
 /// One System One evaluation against a resolved provider/model, returning the
@@ -364,74 +506,36 @@ pub(crate) async fn evaluate(
     model: &str,
     body: &Value,
 ) -> Option<Value> {
-    let cfg =
-        provider_registry::media_config(&crate::chat::accounts::resolve_provider_id(provider))
-            .and_then(|m| m.get("systemoneConfig").cloned())
-            .unwrap_or(Value::Null);
-
-    let selections = match get_provider_credentials(state, provider, &[], Some(model), Some(model))
-    {
-        Ok(Some(Selection::Credentials(creds))) => {
-            let (fresh, _) = crate::services::token_refresh::ensure_fresh_credentials(
-                state, provider, &creds, false,
-            )
-            .await;
-            fresh
-        }
-        _ => return None,
-    };
-
-    let override_url = selections
-        .pointer("/providerSpecificData/baseUrl")
-        .and_then(Value::as_str);
-    let mut target_url = build_url(override_url, &cfg)?;
-    if target_url.contains("{accountId}") {
-        let account_id = selections
-            .pointer("/providerSpecificData/accountId")
-            .and_then(Value::as_str)
-            .filter(|a| !a.is_empty())?;
-        target_url = target_url.replace("{accountId}", account_id);
-    }
-    if target_url.contains("{model}") {
-        target_url = target_url.replace("{model}", model);
-    }
-
     let provider_id = crate::chat::accounts::resolve_provider_id(provider);
-    let token = selections
-        .get("apiKey")
-        .or_else(|| selections.get("accessToken"))
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty());
+    let cfg = provider_registry::media_config(&provider_id)
+        .and_then(|m| m.get("systemoneConfig").cloned())
+        .unwrap_or(Value::Null);
 
-    let mut request = state
-        .http
-        .post(&target_url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(serde_json::to_string(body).unwrap_or_default());
-    if let Some(token) = token {
-        request = request.bearer_auth(token);
-    }
-    if let Some(headers) = cfg.get("headers").and_then(Value::as_object) {
-        for (name, value) in headers {
-            if let Some(value) = value.as_str() {
-                request = request.header(name.as_str(), value);
-            }
-        }
-    }
-    if matches!(provider_id.as_str(), "opencode" | "opencode-zen") {
-        request = request.header("x-opencode-session", opencode_session_id());
-    }
-
-    let upstream = request.send().await.ok()?;
-    if !upstream.status().is_success() {
+    let Some(Selection::Credentials(creds)) =
+        get_provider_credentials(state, provider, &[], Some(model), Some(model)).ok()?
+    else {
         return None;
-    }
-    let text = upstream.text().await.ok()?;
-    let mut payload: Value = serde_json::from_str(&text).ok()?;
-    if payload.pointer("/result/answers").is_some() && payload.get("answers").is_none() {
-        payload = payload["result"].clone();
-    }
-    Some(payload)
+    };
+    let (creds, _) =
+        crate::services::token_refresh::ensure_fresh_credentials(state, provider, &creds, false)
+            .await;
+    let registry_model = provider_models_core::model_upstream_id(&provider_id, &json!(model), None);
+    let upstream_model = registry_model
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(model);
+    attempt(
+        state,
+        provider,
+        &provider_id,
+        model,
+        upstream_model,
+        &cfg,
+        body,
+        &creds,
+    )
+    .await
+    .ok()
 }
 
 /// `opencode-zen.js`'s `generateSessionId()` — `ses_` + 24 hex characters.
@@ -490,18 +594,15 @@ fn custom_upstream_model_id(state: &AppState, provider: &str, model: &str) -> Op
         .filter(|s| !s.is_empty())
 }
 
-fn summarize_upstream_error(text: &str) -> String {
-    // The provider's error is echoed, bounded: some upstreams reflect the
-    // request (and therefore headers) back in their error text.
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return "Upstream error".to_string();
-    }
-    trimmed.chars().take(2000).collect()
-}
-
 /// `saveRequestUsage` — best effort; a usage write must never fail the call.
-fn record_usage(state: &AppState, provider: &str, model: &str, creds: &Value, payload: &Value) {
+fn record_usage(
+    state: &AppState,
+    provider: &str,
+    model: &str,
+    creds: &Value,
+    payload: &Value,
+    endpoint: &str,
+) {
     let Some(usage) = payload.get("usage") else {
         return;
     };
@@ -522,7 +623,7 @@ fn record_usage(state: &AppState, provider: &str, model: &str, creds: &Value, pa
             .and_then(Value::as_str)
             .map(str::to_string),
         api_key: None,
-        endpoint: Some("/v1/systemone".to_string()),
+        endpoint: Some(endpoint.to_string()),
         status: Some("success".to_string()),
         tokens: json!({
             "prompt_tokens": prompt,

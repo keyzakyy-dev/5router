@@ -24,12 +24,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+
+use crate::routes::video_adapters;
 
 use crate::chat::accounts::{get_provider_credentials, Selection};
 use crate::state::AppState;
@@ -291,17 +293,24 @@ async fn create(state: &Arc<AppState>, headers: &HeaderMap, body: Bytes, action:
         };
     }
 
+    // Video jobs are account-bound upstream; a caller pinning the account keeps
+    // it across the loop (`getProviderCredentials(..., { preferredConnectionId })`).
+    let preferred = headers
+        .get("x-connection-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty());
     let mut exclude: Vec<String> = Vec::new();
     let mut last_error: Option<String> = None;
     let mut last_status: Option<u16> = None;
 
     loop {
-        let selection = match get_provider_credentials(
+        let selection = match crate::chat::accounts::get_provider_credentials_pinned(
             state,
             &provider,
             &exclude,
             model.as_deref(),
             model.as_deref(),
+            preferred,
         ) {
             Ok(v) => v,
             Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
@@ -400,6 +409,7 @@ async fn poll(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(request_id): Path<String>,
+    RawQuery(query): RawQuery,
 ) -> Response {
     if let Some(res) = enforce_api_key(&state, &headers) {
         return res;
@@ -410,30 +420,53 @@ async fn poll(
 
     let preferred = headers
         .get("x-connection-id")
+        .or_else(|| headers.get("x-9router-connection-id"))
+        .or_else(|| headers.get("x-5router-connection-id"))
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
 
-    let provider = resolve_poll_provider(&state, preferred.as_deref());
+    let query_provider = query.as_deref().and_then(|q| {
+        for pair in q.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "provider" && !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+        }
+        None
+    });
 
-    let selection = match get_provider_credentials(&state, &provider, &[], None, None) {
-        Ok(v) => v,
-        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
-    };
-    let creds = match selection {
-        Some(Selection::Credentials(c)) => {
-            let (fresh, _) = crate::services::token_refresh::ensure_fresh_credentials(
-                &state, &provider, &c, false,
-            )
-            .await;
-            fresh
+    let (provider, conn_creds) =
+        resolve_poll_provider_and_conn(&state, preferred.as_deref(), query_provider.as_deref());
+
+    let creds = if let Some(conn) = conn_creds {
+        let (fresh, _) = crate::services::token_refresh::ensure_fresh_credentials(
+            &state, &provider, &conn, false,
+        )
+        .await;
+        fresh
+    } else {
+        let selection = match get_provider_credentials(&state, &provider, &[], None, None) {
+            Ok(v) => v,
+            Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        };
+        match selection {
+            Some(Selection::Credentials(c)) => {
+                let (fresh, _) = crate::services::token_refresh::ensure_fresh_credentials(
+                    &state, &provider, &c, false,
+                )
+                .await;
+                fresh
+            }
+            _ => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    &format!("No credentials for provider: {provider}"),
+                )
+            }
         }
-        _ => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                &format!("No credentials for provider: {provider}"),
-            )
-        }
     };
+
     let connection_id = creds
         .get("connectionId")
         .and_then(Value::as_str)
@@ -455,12 +488,16 @@ async fn poll(
     .await
     {
         Ok(res) => {
+            // `clearAccountError(connectionId, credentials, null)` on a
+            // successful poll (`videoGeneration.js:257-260`).
             if let Some(id) = &connection_id {
                 let _ = crate::chat::accounts::clear_account_error(&state, Some(id), &creds, None);
             }
             with_connection_header(res, connection_id.as_deref())
         }
         Err((status, message)) => {
+            // `markAccountUnavailable(...)` records the failure so the
+            // dashboard can show re-auth is needed (`videoGeneration.js:262-264`).
             let scrubbed = sanitize_secrets(&message, Some(&creds));
             let _ = crate::chat::accounts::mark_account_unavailable(
                 &state,
@@ -476,21 +513,33 @@ async fn poll(
     }
 }
 
-/// The provider comes from the pinned connection (`x-connection-id`), else an
-/// explicit `?provider=`, else the xAI default.
-fn resolve_poll_provider(state: &AppState, connection_id: Option<&str>) -> String {
+/// Poll resolution: preferred connection (with its credentials), else query,
+/// else default xAI.
+fn resolve_poll_provider_and_conn(
+    state: &AppState,
+    connection_id: Option<&str>,
+    queried_provider: Option<&str>,
+) -> (String, Option<Value>) {
     if let Some(id) = connection_id {
         if let Some(conn) = crate::chat::accounts::connection_for(&state.db, id) {
             if let Some(provider) = conn.get("provider").and_then(Value::as_str) {
                 if video_config(provider).is_some() {
-                    return provider.to_string();
+                    let creds = crate::chat::accounts::credentials_for_connection(state, &conn);
+                    return (provider.to_string(), Some(creds));
                 }
             }
         }
     }
-    DEFAULT_PROVIDER.to_string()
+    if let Some(p) = queried_provider {
+        if video_config(p).is_some() {
+            return (p.to_string(), None);
+        }
+    }
+    (DEFAULT_PROVIDER.to_string(), None)
 }
 
+/// `unavailableResponse(...)` — the media lanes answer with the retry hint baked
+/// into the message and a `retry-after` header, not a plain error body.
 fn unavailable(
     provider: &str,
     model: Option<&str>,
@@ -501,13 +550,136 @@ fn unavailable(
     let message = last_error
         .or(info.last_error)
         .unwrap_or_else(|| "Unavailable".to_string());
+    // `lastStatus || Number(lastErrorCode) || 503`
     let status = last_status
-        .map(|s| StatusCode::from_u16(s).unwrap_or(StatusCode::SERVICE_UNAVAILABLE))
-        .unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
-    error_response(
+        .or(info.last_error_code)
+        .unwrap_or(StatusCode::SERVICE_UNAVAILABLE.as_u16());
+    let now = chrono::Utc::now().timestamp_millis();
+    let Ok(out) = error_core::unavailable_response(
         status,
         &format!("[{provider}/{}] {message}", model.unwrap_or("video")),
+        &info.retry_after,
+        &info.retry_after_human,
+        &[],
+        now,
+    ) else {
+        return error_response(
+            StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+            &format!("[{provider}/{}] {message}", model.unwrap_or("video")),
+        );
+    };
+    let mut res = (
+        StatusCode::from_u16(out.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+        Json(out.body),
     )
+        .into_response();
+    for (name, value) in &out.headers {
+        let (Ok(name), Ok(value)) = (
+            name.parse::<axum::http::HeaderName>(),
+            value.parse::<axum::http::HeaderValue>(),
+        ) else {
+            continue;
+        };
+        res.headers_mut().insert(name, value);
+    }
+    with_cors(res)
+}
+
+/// Everything one proxy attempt needs, so the auth retry can rebuild the same
+/// request with a refreshed token.
+struct FetchCtx<'a> {
+    app: &'a Arc<AppState>,
+    state: &'a AppState,
+    provider: &'a str,
+    config: &'a Value,
+    action: Option<&'a str>,
+    request_id: Option<&'a str>,
+    raw_body: &'a Bytes,
+    content_type: Option<&'a str>,
+    idempotency_key: Option<&'a str>,
+    method: &'static str,
+}
+
+/// One attempt. `retry` selects the source's wording for a transport failure on
+/// the second attempt (`videoCore.js:258-260`); the 408 split only covers the
+/// first.
+async fn do_fetch(
+    ctx: &FetchCtx<'_>,
+    creds: Option<&Value>,
+    retry: bool,
+) -> Result<reqwest::Response, (StatusCode, String)> {
+    let FetchCtx {
+        app,
+        state,
+        provider,
+        config,
+        action,
+        request_id,
+        raw_body,
+        content_type,
+        idempotency_key,
+        method,
+    } = *ctx;
+    let plan = if video_adapters::is_adapter(provider) {
+        video_adapters::build(
+            app,
+            provider,
+            config,
+            action,
+            request_id,
+            raw_body,
+            content_type,
+            creds,
+        )
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("[{provider}] {e}")))?
+    } else {
+        default_plan(
+            provider,
+            config,
+            action,
+            request_id,
+            raw_body,
+            content_type,
+            idempotency_key,
+            creds,
+        )
+    };
+    let mut request = match plan.method {
+        "GET" => state.http.get(&plan.url),
+        _ => state.http.post(&plan.url),
+    }
+    .timeout(Duration::from_secs(120));
+    for (name, value) in plan.headers {
+        request = request.header(name, value);
+    }
+    if let Some(body) = plan.body {
+        request = request.body(body);
+    }
+    match request.send().await {
+        Ok(response) => Ok(response),
+        // The auth retry has its own wording for a transport failure.
+        Err(e) if retry => Err((
+            StatusCode::BAD_GATEWAY,
+            sanitize_secrets(
+                &format!("[{provider}] video retry after refresh failed: {e}"),
+                creds,
+            ),
+        )),
+        Err(e) if e.is_timeout() => Err((
+            StatusCode::REQUEST_TIMEOUT,
+            format!("[{provider}] video {method} aborted: {e}"),
+        )),
+        // Never re-send a creation POST on network error — the job may already
+        // exist upstream.
+        Err(e) => Err((
+            StatusCode::BAD_GATEWAY,
+            sanitize_secrets(
+                &format!("[{provider}] video upstream fetch failed: {e}"),
+                creds,
+            ),
+        )),
+    }
 }
 
 fn with_connection_header(res: Response, connection_id: Option<&str>) -> Response {
@@ -515,8 +687,11 @@ fn with_connection_header(res: Response, connection_id: Option<&str>) -> Respons
         return res;
     };
     let (mut parts, body) = res.into_parts();
-    if let Ok(value) = id.parse() {
-        parts.headers.insert("x-5router-connection-id", value);
+    if let Ok(value) = id.parse::<axum::http::HeaderValue>() {
+        parts
+            .headers
+            .insert("x-5router-connection-id", value.clone());
+        parts.headers.insert("x-9router-connection-id", value);
     }
     Response::from_parts(parts, body)
 }
@@ -567,57 +742,68 @@ async fn proxy_video(
     }
 
     // Executor-driven providers render inside their own executor and return
-    // base64 mp4 synchronously — no job to submit or poll.
-    if crate::routes::video_executor::is_executor_driven(provider) {
+    // base64 mp4 synchronously — no job to submit or poll. Only `generations`
+    // and `edits` reach that executor; `extensions` and every poll fall
+    // through to the registry plan (`videoCore.js:169-175`).
+    if crate::routes::video_executor::is_executor_driven(provider)
+        && request_id.is_none()
+        && matches!(action, Some("generations") | Some("edits"))
+    {
         return crate::routes::video_executor::execute(app, provider, raw_body, creds).await;
     }
 
-    let base = config
-        .get("baseUrl")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim_end_matches('/')
-        .to_string();
-    let url = match request_id {
-        Some(id) => format!("{base}/{}", urlencode(id)),
-        None => format!("{base}/{}", action.unwrap_or("")),
+    let ctx = FetchCtx {
+        app,
+        state,
+        provider,
+        config: &config,
+        action,
+        request_id,
+        raw_body,
+        content_type,
+        idempotency_key,
+        method: if request_id.is_some() { "GET" } else { "POST" },
     };
+    let mut upstream = do_fetch(&ctx, creds, false).await?;
 
-    let token = creds
-        .and_then(|c| c.get("accessToken").or_else(|| c.get("apiKey")))
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty());
-
-    let mut request = if request_id.is_some() {
-        state.http.get(&url).timeout(Duration::from_secs(120))
-    } else {
-        state.http.post(&url).timeout(Duration::from_secs(120))
-    };
-    request = request.header(header::ACCEPT, "application/json");
-    if let Some(token) = token {
-        request = request.bearer_auth(token);
-    }
-    if request_id.is_none() {
-        if let Some(ct) = content_type.filter(|c| !c.is_empty()) {
-            request = request.header(header::CONTENT_TYPE, ct);
-        }
-        if let Some(key) = idempotency_key {
-            request = request.header("Idempotency-Key", key);
-        }
-        request = request.body(raw_body.to_vec());
-    }
-    if let Some(extra) = config.get("headers").and_then(Value::as_object) {
-        for (name, value) in extra {
-            if let Some(value) = value.as_str() {
-                request = request.header(name.as_str(), value);
+    // 401/403 → refresh once → retry once (OAuth accounts only; API keys can't
+    // refresh).
+    let upstream_status = upstream.status().as_u16();
+    if (upstream_status == 401 || upstream_status == 403)
+        && creds
+            .and_then(|c| c.get("refreshToken"))
+            .and_then(Value::as_str)
+            .is_some_and(|t| !t.is_empty())
+    {
+        let creds = creds.unwrap();
+        match crate::services::token_refresh::refresh_token_by_provider(app, provider, creds).await
+        {
+            Ok(refreshed)
+                if refreshed
+                    .get("accessToken")
+                    .and_then(Value::as_str)
+                    .is_some() =>
+            {
+                let mut merged = creds.clone();
+                if let (Some(m), Some(r)) = (merged.as_object_mut(), refreshed.as_object()) {
+                    for (k, v) in r {
+                        m.insert(k.clone(), v.clone());
+                    }
+                }
+                // Persist the refreshed token so the account chain does not drift.
+                if let Some(id) = merged.get("connectionId").and_then(Value::as_str) {
+                    let _ = db_repos::connections::update_provider_connection(
+                        &state.db,
+                        id,
+                        &merged,
+                        &db_repos::now_iso(),
+                    );
+                }
+                upstream = do_fetch(&ctx, Some(&merged), true).await?;
             }
+            _ => {}
         }
     }
-
-    let upstream = request
-        .send()
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
 
     let status = upstream.status();
     let out_type = upstream
@@ -629,50 +815,103 @@ async fn proxy_video(
     let text = upstream.text().await.unwrap_or_default();
 
     if !status.is_success() {
-        let message = if text.is_empty() {
-            format!("[{provider}] HTTP {}", status.as_u16())
+        let raw = if text.is_empty() {
+            format!("HTTP {}", status.as_u16())
         } else {
-            format!(
-                "[{provider}] {}",
-                text.chars().take(2000).collect::<String>()
-            )
+            text
         };
+        let scrubbed = sanitize_secrets(&raw, creds);
         return Err((
             StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
-            message,
+            format!(
+                "[{provider}] {}",
+                scrubbed.chars().take(2000).collect::<String>()
+            ),
         ));
     }
+
+    // Pass the upstream JSON through untouched, unless an adapter maps a
+    // provider-native shape onto the async-job shape (Vertex operations).
+    let (out_body, out_type) =
+        if let Some(transformed) = video_adapters::transform_response(provider, text.as_bytes()) {
+            (
+                String::from_utf8_lossy(&transformed).into_owned(),
+                "application/json".to_string(),
+            )
+        } else {
+            (text, out_type)
+        };
 
     Ok(with_cors(
         Response::builder()
             .status(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::OK))
             .header(header::CONTENT_TYPE, out_type)
-            .body(Body::from(text))
+            .body(Body::from(out_body))
             .unwrap(),
     ))
 }
 
-/// `encodeURIComponent` for a path segment.
-fn urlencode(segment: &str) -> String {
-    let mut out = String::with_capacity(segment.len());
-    for byte in segment.as_bytes() {
-        match byte {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => out.push(*byte as char),
-            other => out.push_str(&format!("%{other:02X}")),
+/// The xAI-shape request plan: `{baseUrl}/{action}` or `{baseUrl}/{id}`.
+#[allow(clippy::too_many_arguments)]
+fn default_plan(
+    _provider: &str,
+    config: &Value,
+    action: Option<&str>,
+    request_id: Option<&str>,
+    raw_body: &[u8],
+    content_type: Option<&str>,
+    idempotency_key: Option<&str>,
+    creds: Option<&Value>,
+) -> video_adapters::Plan {
+    let base = config
+        .get("baseUrl")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_string();
+    let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
+    if let Some(token) = creds
+        .and_then(|c| c.get("accessToken").or_else(|| c.get("apiKey")))
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+    {
+        headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+    }
+    match request_id {
+        Some(id) => video_adapters::Plan {
+            method: "GET",
+            url: format!("{base}/{}", video_adapters::encode_uri_component(id)),
+            headers,
+            body: None,
+        },
+        None => {
+            if let Some(ct) = content_type.filter(|c| !c.is_empty()) {
+                headers.push(("Content-Type".to_string(), ct.to_string()));
+            }
+            if let Some(key) = idempotency_key {
+                headers.push(("Idempotency-Key".to_string(), key.to_string()));
+            }
+            if let Some(extra) = config.get("headers").and_then(Value::as_object) {
+                for (name, value) in extra {
+                    if let Some(value) = value.as_str() {
+                        headers.push((name.clone(), value.to_string()));
+                    }
+                }
+            }
+            video_adapters::Plan {
+                method: "POST",
+                url: format!("{base}/{}", action.unwrap_or("")),
+                headers,
+                body: Some(raw_body.to_vec()),
+            }
         }
     }
-    out
+}
+
+/// `encodeURIComponent` for a path segment.
+#[cfg(test)]
+fn urlencode(segment: &str) -> String {
+    video_adapters::encode_uri_component(segment)
 }
 
 #[cfg(test)]
@@ -696,6 +935,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn connection_header_emits_both_5router_and_9router() {
+        let res = Response::builder()
+            .status(StatusCode::OK)
+            .body(Body::empty())
+            .unwrap();
+        let res = with_connection_header(res, Some("conn-123"));
+        assert_eq!(
+            res.headers().get("x-5router-connection-id").unwrap(),
+            "conn-123"
+        );
+        assert_eq!(
+            res.headers().get("x-9router-connection-id").unwrap(),
+            "conn-123"
+        );
+    }
     #[test]
     fn job_ids_are_url_encoded() {
         assert_eq!(urlencode("abc-123"), "abc-123");

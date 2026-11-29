@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "@/router/link.jsx";
+import Icon from "@/shared/components/Icon";
+
 import { Card } from "@/shared/components";
 import Image from "@/router/image.jsx";
 
@@ -34,7 +36,7 @@ export default function MitmLinkCard({ tool }) {
               <p className="text-xs text-text-muted truncate">{tool.description}</p>
             </div>
           </div>
-          <span className="material-symbols-outlined text-text-muted text-[20px]">chevron_right</span>
+          <Icon name="chevron_right" className="text-text-muted text-[20px]" />
         </div>
       </Card>
     </Link>

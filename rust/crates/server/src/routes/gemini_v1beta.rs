@@ -27,7 +27,7 @@
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -35,7 +35,7 @@ use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 
-use crate::chat::accounts::{get_provider_credentials, Selection};
+use crate::chat::accounts::{get_provider_credentials, mark_account_unavailable, Selection};
 use crate::state::AppState;
 
 const GEMINI_NATIVE_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -56,11 +56,8 @@ fn under(prefix: &str) -> Router<Arc<AppState>> {
 }
 
 async fn options() -> Response {
-    let mut res = StatusCode::NO_CONTENT.into_response();
-    for (name, value) in crate::routes::chat::cors_headers() {
-        res.headers_mut().insert(name, value.parse().unwrap());
-    }
-    res
+    // JS answers 200 with a `null` JSON body here (route.js:32-40).
+    with_cors(Json(Value::Null).into_response())
 }
 
 fn with_cors(mut res: Response) -> Response {
@@ -87,17 +84,16 @@ fn error_response(status: StatusCode, message: &str) -> Response {
 /// `["gemini", "gemini-2.5-pro:generateContent"]` → `("gemini/gemini-2.5-pro", ":generateContent")`
 pub fn parse_path(path: &str) -> (String, &'static str) {
     let trimmed = path.trim_matches('/');
-    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    let segments: Vec<&str> = trimmed.split('/').collect();
     let action = if trimmed.contains(":streamGenerateContent") {
         ":streamGenerateContent"
     } else {
         ":generateContent"
     };
+    // The source reads `path[0]` + `path[1]` and ignores the rest
+    // (route.js:64-84), so a three-segment path resolves the same way.
     let model = match segments.len() {
-        n if n >= 2 => {
-            let last = segments[segments.len() - 1];
-            format!("{}/{}", segments[0], strip_action(last))
-        }
+        n if n >= 2 => format!("{}/{}", segments[0], strip_action(segments[1])),
         _ => strip_action(trimmed),
     };
     (model, action)
@@ -165,6 +161,7 @@ async fn handle(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(path): Path<String>,
+    RawQuery(query): RawQuery,
     body: Bytes,
 ) -> Response {
     let (model, action) = parse_path(&path);
@@ -175,7 +172,7 @@ async fn handle(
     };
 
     if is_native_tts_request(&model, &body) {
-        return forward_native(&state, &headers, &model, action, &body).await;
+        return forward_native(&state, &headers, query.as_deref(), &model, action, &body).await;
     }
 
     let stream = action == ":streamGenerateContent";
@@ -419,20 +416,20 @@ fn transform_openai_sse_to_gemini(response: Response, model: &str) -> Response {
 async fn forward_native(
     state: &Arc<AppState>,
     headers: &HeaderMap,
+    query: Option<&str>,
     model: &str,
     action: &str,
     body: &Value,
 ) -> Response {
-    // `requireApiKey` — the client key may arrive as `?key=`, which this route
-    // has no query accessor for; the bearer/x-api-key/x-goog-api-key forms are
-    // read exactly as the guard reads them.
+    // `requireApiKey` — `extractGeminiClientApiKey`: Bearer, `x-goog-api-key`,
+    // then the `?key=` query parameter.
     let settings = db_repos::settings::get_settings(&state.db, None).unwrap_or(Value::Null);
     if settings
         .get("requireApiKey")
         .map(db_repos::js_truthy)
         .unwrap_or(false)
     {
-        let key = client_key(headers);
+        let key = client_key(headers, query);
         let Some(key) = key else {
             return json_response(
                 StatusCode::UNAUTHORIZED,
@@ -462,97 +459,174 @@ async fn forward_native(
         return res;
     }
 
-    let selection =
-        match get_provider_credentials(state, "gemini", &[], Some(&model_id), Some(&model_id)) {
-            Ok(v) => v,
-            Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
-        };
-    let creds = match selection {
-        Some(Selection::Credentials(c)) => {
-            // `checkAndRefreshToken` on the Gemini-native TTS lane too.
-            let (fresh, _) = crate::services::token_refresh::ensure_fresh_credentials(
-                state, "gemini", &c, false,
-            )
-            .await;
-            fresh
-        }
-        Some(Selection::AllRateLimited(info)) => {
-            return json_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": {"message": info.last_error.unwrap_or_else(|| "No active credentials for provider: gemini".into())}}),
-            )
-        }
-        None => {
-            return json_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": {"message": "No active credentials for provider: gemini"}}),
-            )
-        }
-    };
-
-    let api_key = creds
-        .get("apiKey")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    let access_token = creds
-        .get("accessToken")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    let auth = api_key
-        .map(|k| ("x-goog-api-key".to_string(), k.to_string()))
-        .or_else(|| access_token.map(|t| ("authorization".to_string(), format!("Bearer {t}"))));
-    let Some((auth_name, auth_value)) = auth else {
-        return json_response(
-            StatusCode::NOT_FOUND,
-            json!({"error": {"message": "No Gemini API key configured"}}),
-        );
-    };
-
-    let url = format!("{GEMINI_NATIVE_BASE_URL}/{model_id}{action}");
+    let url = build_native_url(query, &model_id, action);
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/json")
         .to_string();
 
-    let response = state
-        .http
-        .post(&url)
-        .timeout(std::time::Duration::from_secs(180))
-        .header(header::CONTENT_TYPE, content_type)
-        .header(auth_name, auth_value)
-        .body(serde_json::to_string(body).unwrap_or_default())
-        .send()
-        .await;
+    // Multi-account fallback (route.js `forwardGeminiNativeRequest`): rotate to
+    // another connection on auth/quota/transport failures, remembering the last
+    // error so an exhausted set degrades to a sensible status.
+    let mut exclude: Vec<String> = Vec::new();
+    let mut last_error: Option<String> = None;
+    let mut last_status: Option<u16> = None;
+    loop {
+        let selection = match get_provider_credentials(
+            state,
+            "gemini",
+            &exclude,
+            Some(&model_id),
+            Some(&model_id),
+        ) {
+            Ok(v) => v,
+            Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        };
+        let creds = match selection {
+            Some(Selection::Credentials(c)) => {
+                // `checkAndRefreshToken` on the Gemini-native TTS lane too.
+                let (fresh, _) = crate::services::token_refresh::ensure_fresh_credentials(
+                    state, "gemini", &c, false,
+                )
+                .await;
+                fresh
+            }
+            Some(Selection::AllRateLimited(info)) => {
+                return json_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"error": {"message": last_error.unwrap_or(info.last_error.unwrap_or_else(|| "No active credentials for provider: gemini".into()))}}),
+                )
+            }
+            None => {
+                let status = StatusCode::from_u16(last_status.unwrap_or(503))
+                    .unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
+                return json_response(
+                    status,
+                    json!({"error": {"message": last_error.unwrap_or_else(|| "No active credentials for provider: gemini".into())}}),
+                );
+            }
+        };
 
-    let upstream = match response {
-        Ok(res) => res,
-        Err(e) => {
-            return error_response(StatusCode::BAD_GATEWAY, &e.to_string());
+        let api_key = creds
+            .get("apiKey")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let access_token = creds
+            .get("accessToken")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let auth = api_key
+            .map(|k| ("x-goog-api-key".to_string(), k.to_string()))
+            .or_else(|| access_token.map(|t| ("authorization".to_string(), format!("Bearer {t}"))));
+        let Some((auth_name, auth_value)) = auth else {
+            return json_response(
+                StatusCode::NOT_FOUND,
+                json!({"error": {"message": "No Gemini API key configured"}}),
+            );
+        };
+
+        let response = state
+            .http
+            .post(&url)
+            .timeout(std::time::Duration::from_secs(180))
+            .header(header::CONTENT_TYPE, content_type.clone())
+            .header(auth_name, auth_value)
+            .body(serde_json::to_string(body).unwrap_or_default())
+            .send()
+            .await;
+
+        let upstream = match response {
+            Ok(res) => res,
+            Err(e) => {
+                let is_timeout = e.is_timeout();
+                let status = if is_timeout { 504 } else { 502 };
+                let conn_id = creds.get("connectionId").and_then(Value::as_str);
+                let msg = e.to_string();
+                match mark_account_unavailable(
+                    state,
+                    conn_id,
+                    status,
+                    Some(&msg),
+                    Some("gemini"),
+                    Some(&model_id),
+                    None,
+                ) {
+                    Ok(true) => {
+                        if let Some(id) = conn_id {
+                            exclude.push(id.to_string());
+                        }
+                        last_error = Some(msg);
+                        last_status = Some(status);
+                        continue;
+                    }
+                    _ => {
+                        return error_response(
+                            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+                            &msg,
+                        )
+                    }
+                }
+            }
+        };
+
+        let status = upstream.status().as_u16();
+        if (200..300).contains(&status) {
+            if let Some(id) = creds.get("connectionId").and_then(Value::as_str) {
+                let _ = crate::chat::accounts::clear_account_error(
+                    state,
+                    Some(id),
+                    &creds,
+                    Some(&model_id),
+                );
+            }
+            let out_type = upstream
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/json")
+                .to_string();
+            let bytes = upstream.bytes().await.unwrap_or_default();
+            return with_cors(
+                Response::builder()
+                    .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
+                    .header(header::CONTENT_TYPE, out_type)
+                    .body(Body::from(bytes))
+                    .unwrap(),
+            );
         }
-    };
 
-    let status = upstream.status();
-    let out_type = upstream
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/json")
-        .to_string();
-    // The body arrives decoded, so forwarding the compression headers would make
-    // the client try to decompress plain bytes again.
-    let bytes = upstream.bytes().await.unwrap_or_default();
-    with_cors(
-        Response::builder()
-            .status(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::OK))
-            .header(header::CONTENT_TYPE, out_type)
-            .body(Body::from(bytes))
-            .unwrap(),
-    )
+        let text = upstream.text().await.unwrap_or_default();
+        let conn_id = creds.get("connectionId").and_then(Value::as_str);
+        match crate::chat::accounts::mark_account_unavailable(
+            state,
+            conn_id,
+            status,
+            Some(&text),
+            Some("gemini"),
+            Some(&model_id),
+            None,
+        ) {
+            Ok(true) => {
+                if let Some(id) = conn_id {
+                    exclude.push(id.to_string());
+                }
+                last_error = Some(text.clone());
+                last_status = Some(status);
+                continue;
+            }
+            _ => {
+                return error_response(
+                    StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+                    &text,
+                )
+            }
+        }
+    }
 }
 
-/// `extractGeminiClientApiKey` — Bearer, `x-goog-api-key`, `x-api-key`.
-fn client_key(headers: &HeaderMap) -> Option<String> {
+/// `extractGeminiClientApiKey` — Bearer, `x-goog-api-key`, `x-api-key`, `?key=`.
+fn client_key(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
     if let Some(raw) = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -570,7 +644,57 @@ fn client_key(headers: &HeaderMap) -> Option<String> {
             return Some(v.to_string());
         }
     }
+    query_param(query, "key").filter(|v| !v.is_empty())
+}
+
+/// One percent-decoded query parameter (`+` is a space, as in `URLSearchParams`).
+fn query_param(query: Option<&str>, name: &str) -> Option<String> {
+    for pair in query?.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode(k) == name {
+            return Some(percent_decode(v));
+        }
+    }
     None
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&raw[i + 1..i + 3], 16) {
+                Ok(byte) => {
+                    out.push(byte);
+                    i += 2;
+                }
+                Err(_) => out.push(b'%'),
+            },
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `buildGeminiNativeUrl`: every original query parameter except `key`.
+fn build_native_url(query: Option<&str>, model: &str, action: &str) -> String {
+    let base = format!("{GEMINI_NATIVE_BASE_URL}/{model}{action}");
+    let Some(query) = query.filter(|q| !q.is_empty()) else {
+        return base;
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .filter(|p| percent_decode(p.split_once('=').map_or(p, |(k, _)| k)) != "key")
+        .collect();
+    if kept.is_empty() {
+        base
+    } else {
+        format!("{base}?{}", kept.join("&"))
+    }
 }
 
 #[cfg(test)]
@@ -592,6 +716,48 @@ mod tests {
         assert_eq!(
             parse_path("models/gemini-2.5-pro:generateContent"),
             ("models/gemini-2.5-pro".to_string(), ":generateContent")
+        );
+    }
+
+    #[test]
+    fn client_key_accepts_the_gemini_query_parameter() {
+        let headers = HeaderMap::new();
+        assert_eq!(
+            client_key(&headers, Some("key=AIza%2Dtest&alt=sse")).as_deref(),
+            Some("AIza-test")
+        );
+        assert_eq!(client_key(&headers, Some("alt=sse")), None);
+        // Header forms win over the query, as `extractGeminiClientApiKey` orders them.
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, "Bearer header-key".parse().unwrap());
+        assert_eq!(
+            client_key(&headers, Some("key=query-key")).as_deref(),
+            Some("header-key")
+        );
+    }
+
+    #[test]
+    fn native_url_forwards_every_parameter_except_key() {
+        assert_eq!(
+            build_native_url(Some("key=abc&alt=sse"), "gemini-2.5-pro", ":streamGenerateContent"),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_native_url(Some("key=abc"), "m", ":generateContent"),
+            "https://generativelanguage.googleapis.com/v1beta/models/m:generateContent"
+        );
+        assert_eq!(
+            build_native_url(None, "m", ":generateContent"),
+            "https://generativelanguage.googleapis.com/v1beta/models/m:generateContent"
+        );
+    }
+
+    #[test]
+    fn three_segment_path_matches_the_source_reader() {
+        // JS uses path[0] + path[1], not the last segment.
+        assert_eq!(
+            parse_path("gemini/gemini-2.5-pro/extra:generateContent"),
+            ("gemini/gemini-2.5-pro".to_string(), ":generateContent")
         );
     }
 

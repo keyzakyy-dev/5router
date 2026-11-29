@@ -1038,7 +1038,7 @@ async fn attempt_with_credentials(
     // `translatedBody._toolNameMap` — `chatCore.js` keeps this in scope for the
     // whole turn and hands it to every response path, including the forced-SSE
     // one, so a cloaked Claude tool name is restored on the way out.
-    let tool_name_map = translated.tool_name_map.clone().unwrap_or_default();
+    let mut tool_name_map = translated.tool_name_map.clone().unwrap_or_default();
     let mut body = translated.body;
     body["model"] = json!(upstream_model);
 
@@ -1226,6 +1226,7 @@ async fn attempt_with_credentials(
     // stays the single implementation of the transport rules.
     let mut upstream = match specialized_shaping(state, provider, &opts, &proxy).await {
         Some(mut specialized) => {
+            tool_name_map.extend(std::mem::take(&mut specialized.tool_name_map));
             let mut crafted = opts.clone();
             if let Some(body) = specialized.body.take() {
                 crafted.body = body;
@@ -1352,6 +1353,7 @@ async fn attempt_with_credentials(
             &source_format,
             tracker,
             &custom_tool_names,
+            &tool_name_map,
         )
         .await;
     }
@@ -1363,6 +1365,7 @@ async fn attempt_with_credentials(
         tracker,
         now,
         &custom_tool_names,
+        &tool_name_map,
     )
     .await
 }
@@ -1470,6 +1473,7 @@ async fn translate_json_response(
     tracker: &RequestTracker,
     now: i64,
     custom_tool_names: &[String],
+    tool_name_map: &[(String, String)],
 ) -> Attempt {
     let raw: Value = match response.json().await {
         Ok(v) => v,
@@ -1480,6 +1484,7 @@ async fn translate_json_response(
         }
     };
     let mut stream_state = StreamState::new(source_format, now);
+    stream_state.tool_name_map = tool_name_map.to_vec();
     let mut states = TranslatorStates {
         custom_tool_names: custom_tool_names.to_vec(),
         ..TranslatorStates::default()
@@ -1530,6 +1535,9 @@ struct Specialized {
     headers: Vec<(String, String)>,
     /// Header names removed from the generic header set before extras apply.
     drop_headers: Vec<String>,
+    /// Names this shaping cloaked, restored by the response translators. Empty
+    /// for every lane that does not rename tools.
+    tool_name_map: opencode_fingerprint_core::RenameMap,
 }
 
 /// Codex's Responses body is not the generic translation: `transformRequest`
@@ -1549,6 +1557,9 @@ async fn specialized_shaping(
 ) -> Option<Specialized> {
     if provider == "xiaomi-mimo" {
         return xiaomi_mimo_specialized(state, proxy, opts).await;
+    }
+    if resolve_provider_id(provider) == "opencode" {
+        return Some(opencode_specialized(provider, opts));
     }
     if provider != "codex" {
         return None;
@@ -1617,6 +1628,7 @@ async fn specialized_shaping(
         body: Some(body),
         headers,
         drop_headers: Vec::new(),
+        tool_name_map: Vec::new(),
     })
 }
 
@@ -1656,7 +1668,79 @@ async fn xiaomi_mimo_specialized(
         // The account route replaces the default Authorization with the
         // account-session Cookie header.
         drop_headers: vec!["authorization".into()],
+        tool_name_map: Vec::new(),
     })
+}
+
+/// OpenCode Free (`executors/opencode.js`): the v2 client identity headers and
+/// the free-tier request fingerprint. The endpoint itself is `buildUrl`'s own
+/// override in `executor-core::build_url`.
+///
+/// The upstream also gates on the TLS ClientHello; the source sends this lane
+/// through `wreq-js` (BoringSSL). Without a TLS-impersonating transport the
+/// gate can still answer 403 FreeTierError — the request is otherwise correct.
+fn opencode_specialized(provider: &str, opts: &ExecuteOptions) -> Specialized {
+    let _ = provider;
+    // `credentials.rawHeaders` — a downstream client that already speaks the
+    // v2 shape keeps its own identity.
+    let downstream_ua = opts
+        .credentials
+        .get("rawHeaders")
+        .and_then(|h| {
+            h.get("user-agent")
+                .or_else(|| h.get("User-Agent"))
+                .or_else(|| h.get("USER-AGENT"))
+        })
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let incoming_session = opts
+        .credentials
+        .get("rawHeaders")
+        .and_then(|h| {
+            h.get("x-opencode-session")
+                .or_else(|| h.get("X-Opencode-Session"))
+        })
+        .and_then(Value::as_str);
+    let session = executor_core::opencode::resolve_session_id(&opts.credentials, incoming_session);
+
+    let url = executor_core::url::build_url(
+        &ExecutorConfig::new("opencode"),
+        &opts.model,
+        opts.stream,
+        0,
+        &opts.credentials,
+    )
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    let headers =
+        executor_core::opencode::build_opencode_headers(&session, downstream_ua, opts.stream, &url);
+
+    let force_auto = provider_registry::provider_config("opencode")
+        .and_then(|c| c.get("quirks").cloned())
+        .and_then(|q| q.get("forceAutoToolChoiceModels").cloned())
+        .and_then(|v| v.as_array().cloned())
+        .is_some_and(|list| {
+            let base = executor_core::url::opencode_base_model(&opts.model);
+            list.iter().any(|m| m.as_str() == Some(base))
+        });
+
+    let env = opencode_fingerprint_core::EnvFingerprint {
+        tmp_dir: &format!("{}/opencode", std::env::temp_dir().display()),
+        working_dir: ".",
+        platform: std::env::consts::OS,
+    };
+    let (body, tool_name_map) =
+        executor_core::opencode::transform_request(&opts.model, &opts.body, force_auto, env);
+    // The cloaked tool names are restored by the translators on the way out;
+    // the map rides the same channel the Claude-OAuth cloak uses. It must never
+    // reach the body — the fingerprint is part of the request the gate checks.
+    Specialized {
+        body: Some(body),
+        headers,
+        drop_headers: Vec::new(),
+        tool_name_map,
+    }
 }
 
 /// The token-saver pipeline of `chatCore.js` ~282–341, applied to the final
@@ -2323,7 +2407,7 @@ async fn attempt_vertex(
         response,
     };
     if opts.stream {
-        return stream_with_peek(upstream, target_format, source_format, tracker, &[]).await;
+        return stream_with_peek(upstream, target_format, source_format, tracker, &[], &[]).await;
     }
     translate_json_response(
         upstream.response,
@@ -2331,6 +2415,7 @@ async fn attempt_vertex(
         source_format,
         tracker,
         now_ms(),
+        &[],
         &[],
     )
     .await
@@ -3164,12 +3249,14 @@ async fn stream_with_peek(
     source_format: &str,
     tracker: &RequestTracker,
     custom_tool_names: &[String],
+    tool_name_map: &[(String, String)],
 ) -> Attempt {
     let target = target_format.to_string();
     let source = source_format.to_string();
     let now = now_ms();
 
     let mut state = StreamState::new(&source, now);
+    state.tool_name_map = tool_name_map.to_vec();
     let mut states = TranslatorStates {
         custom_tool_names: custom_tool_names.to_vec(),
         ..TranslatorStates::default()
@@ -3224,7 +3311,9 @@ async fn stream_with_peek(
                     accumulate_client_content(&value, &mut acc_content, &mut acc_thinking);
                     head.push(format_sse(Some(&value), &source).into_bytes());
                 }
-                head.push(sse_framing_core::SSE_DONE.as_bytes().to_vec());
+                if source != formats_core::CLAUDE {
+                    head.push(sse_framing_core::SSE_DONE.as_bytes().to_vec());
+                }
                 done = true;
                 break;
             }
@@ -3287,9 +3376,7 @@ async fn stream_with_peek(
             }
         }
         if done {
-            let _ = tx
-                .send(Ok(sse_framing_core::SSE_DONE.as_bytes().to_vec()))
-                .await;
+            // head already has the tail flush and done sentinel (if not Claude)
             tracker.finish(
                 usage.as_ref(),
                 streaming_response_shape(&acc_content, &acc_thinking),
@@ -3301,9 +3388,48 @@ async fn stream_with_peek(
         let mut usage = usage;
         let mut acc_content = acc_content;
         let mut acc_thinking = acc_thinking;
+        let mut stream_error = false;
+        let mut sent_done = false;
         buffer.clear();
         while let Some(chunk) = upstream.response.chunk().await.transpose() {
-            let Ok(bytes) = chunk else { break };
+            let bytes = match chunk {
+                Ok(b) => b,
+                Err(e) => {
+                    stream_error = true;
+                    // Terminal bytes on mid-stream failure after HTTP 200, matching
+                    // streamingHandler.js buildStreamErrorBytes.
+                    let err_msg = format!("Upstream stream error: {e}");
+                    let err_frame = if source == formats_core::CLAUDE {
+                        format!(
+                            "event: error\ndata: {}\n\n",
+                            json!({
+                                "type": "error",
+                                "error": { "type": "api_error", "message": err_msg }
+                            })
+                        )
+                    } else if source == formats_core::OPENAI_RESPONSES {
+                        format!(
+                            "event: response.failed\ndata: {}\n\n",
+                            json!({
+                                "type": "response.failed",
+                                "response": {
+                                    "status": "failed",
+                                    "error": { "type": "server_error", "message": err_msg }
+                                }
+                            })
+                        )
+                    } else {
+                        format!(
+                            "data: {}\n\ndata: [DONE]\n\n",
+                            json!({
+                                "error": { "message": err_msg, "type": "server_error", "code": 504 }
+                            })
+                        )
+                    };
+                    let _ = tx.send(Ok(err_frame.into_bytes())).await;
+                    break;
+                }
+            };
             buffer.push_str(&String::from_utf8_lossy(&bytes));
             while let Some(idx) = buffer.find("\n\n") {
                 let frame: String = buffer.drain(..idx + 2).collect();
@@ -3328,9 +3454,12 @@ async fn stream_with_peek(
                             return;
                         }
                     }
-                    let _ = tx
-                        .send(Ok(sse_framing_core::SSE_DONE.as_bytes().to_vec()))
-                        .await;
+                    if source != formats_core::CLAUDE {
+                        let _ = tx
+                            .send(Ok(sse_framing_core::SSE_DONE.as_bytes().to_vec()))
+                            .await;
+                    }
+                    sent_done = true;
                     continue;
                 }
                 let Ok(parsed) = serde_json::from_str::<Value>(data) else {
@@ -3355,19 +3484,24 @@ async fn stream_with_peek(
                 }
             }
         }
-        // Tail flush: an upstream that closed without a sentinel still needs the
-        // closing events the translators hold back.
-        for value in translate_response(&mut state, &mut states, now, &target, &source, Value::Null)
-        {
-            accumulate_client_content(&value, &mut acc_content, &mut acc_thinking);
-            let frame = format_sse(Some(&value), &source);
-            if tx.send(Ok(frame.into_bytes())).await.is_err() {
-                return;
+        if !stream_error {
+            // Tail flush: an upstream that closed without a sentinel still needs the
+            // closing events the translators hold back.
+            for value in
+                translate_response(&mut state, &mut states, now, &target, &source, Value::Null)
+            {
+                accumulate_client_content(&value, &mut acc_content, &mut acc_thinking);
+                let frame = format_sse(Some(&value), &source);
+                if tx.send(Ok(frame.into_bytes())).await.is_err() {
+                    return;
+                }
+            }
+            if source != formats_core::CLAUDE && !sent_done {
+                let _ = tx
+                    .send(Ok(sse_framing_core::SSE_DONE.as_bytes().to_vec()))
+                    .await;
             }
         }
-        let _ = tx
-            .send(Ok(sse_framing_core::SSE_DONE.as_bytes().to_vec()))
-            .await;
         tracker.finish(
             usage.as_ref(),
             streaming_response_shape(&acc_content, &acc_thinking),

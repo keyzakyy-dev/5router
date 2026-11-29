@@ -2,6 +2,8 @@
 
 import { Input } from "@/shared/components";
 
+import Icon from "@/shared/components/Icon";
+
 /** Reusable endpoint row component */
 export default function EndpointRow({ label, url, copyId, copied, onCopy, badge, actions }) {
   return (
@@ -14,7 +16,7 @@ export default function EndpointRow({ label, url, copyId, copied, onCopy, badge,
         onClick={() => onCopy(url, copyId)}
         className="p-2 hover:bg-black/5 dark:hover:bg-white/5 rounded text-text-muted hover:text-primary transition-colors shrink-0"
       >
-        <span className="material-symbols-outlined text-[18px]">{copied === copyId ? "check" : "content_copy"}</span>
+        <Icon name={copied === copyId ? "check" : "content_copy"} className="text-[18px]" />
       </button>
       {actions}
     </div>

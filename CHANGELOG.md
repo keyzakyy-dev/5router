@@ -1,3 +1,30 @@
+# v0.1.3 (2026-11-30)
+
+Full page/endpoint audit against the 9Router oracle (`d05966e8^`), plus the
+missing route families the audit turned up.
+
+## Added
+- **routes**: `combo_run`, `fetch`, `search` (with `callers`, `chat_search`,
+  `normalizers`), `stt` (with `adapters`, `codex`, `gemini_live`, `multipart`),
+  `tts` + `tts_adapters`, `video_adapters`, `antigravity_image`, `codex_image`.
+- **executor**: `opencode` executor.
+- `E2E_TEST_REPORT.md` and `rust/PARITY.md` record the audit result.
+
+## Fixed
+- **oauth**: provider authorize/exchange handling brought back in line with the
+  oracle for the providers the audit exercised.
+- **chat / accounts**: account fallback and combo expansion paths.
+- **admin, media, media_v1, videos, video_executor**: request/response shapes.
+- **cli_tools, services, translator, proxy_pools, misc, mitm**: route wiring
+  and payload parity.
+- **gemini_v1beta**: `/v1beta` translation edge cases.
+- **console_logs, pxpipe, tailscale, token_refresh**: service behaviour.
+
+## Changed
+- **branding**: dashboard fonts moved off the Next.js font artefacts to
+  `web/public/fonts/fonts.css` plus Google Sans; icons and tray art re-cut.
+- Root `npm run dev` now starts both halves through `scripts/dev.mjs`; the Vite
+  dev server moved to port 40404 (`dev:web` keeps the old script).
 # v0.1.2 (2026-11-28)
 
 ## Fixes

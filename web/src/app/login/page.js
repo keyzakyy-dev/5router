@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Card, Button, Input } from "@/shared/components";
+import logoMark from "@/assets/icon.svg";
 
 export default function LoginPage() {
   const [password, setPassword] = useState("");
@@ -155,6 +156,7 @@ export default function LoginPage() {
       <div className="landing-grid absolute inset-0 pointer-events-none" aria-hidden="true" />
       <div className="relative z-10 w-full max-w-md">
         <div className="text-center mb-8">
+          <img src={logoMark} alt="5Router" className="size-[4.5rem] mx-auto mb-3" />
           <h1 className="text-3xl font-bold text-primary mb-2">5Router</h1>
           <p className="text-text-muted">
             {samlAvailable

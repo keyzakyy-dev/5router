@@ -10,7 +10,7 @@ const r = (...p) => path.resolve(here, ...p);
 // capture run talks to the JS reference server; it is never referenced by `build` and
 // never reaches the bundle or `index.html`. Production serves the SPA from the Rust
 // binary, which answers `/api` and `/v1` itself.
-const NEXT_ORIGIN = process.env.NEXT_ORIGIN || "http://127.0.0.1:20141";
+const NEXT_ORIGIN = process.env.NEXT_ORIGIN || "http://127.0.0.1:60607";
 
 // `stringHash` from styled-jsx: DJB2 over the string's UTF-16 code units, applied in
 // reverse. The Babel plugin runs it twice (css → hex → id).
@@ -75,14 +75,21 @@ function entryScriptToBody() {
   };
 }
 
-export default defineConfig({
-  // Sources are plain `.js` carrying JSX (App Router convention), so the JSX transform has
-  // to be told to accept them; `moduleTypes` (below) has the parser read `.js` as JSX.
-  // The React plugin only handles real `.jsx` files — its config hook would otherwise
-  // overwrite `oxc.include` and leave the `.js` sources unparsed.
-  oxc: { include: /\.(js|jsx|mjs)$/, jsx: { runtime: "automatic" } },
+export default defineConfig(({ command }) => ({
+  // In dev (`serve`), oxc transforms JSX in plain `.js` files for the browser.
+  // In `build`, rolldown handles JSX natively via `moduleTypes: { ".js": "jsx" }`.
+  ...(command === "serve"
+    ? {
+        oxc: {
+          include: /\.(js|jsx|mjs)$/,
+          exclude: [],
+          lang: "jsx",
+          jsx: { runtime: "automatic" },
+        },
+      }
+    : {}),
   plugins: [
-    react({ jsxRuntime: "automatic", include: /\.jsx$/ }),
+    ...(command === "serve" ? [react({ jsxRuntime: "automatic" })] : []),
     styledJsxBabel(),
     entryScriptToBody(),
   ],
@@ -111,7 +118,7 @@ export default defineConfig({
   },
   // Source files are plain `.js` carrying JSX (App Router convention) — teach rolldown's
   // built-in JSX transform that, instead of renaming every component to .jsx.
-  build: { rolldownOptions: { moduleTypes: { ".js": "jsx" } } },
+  build: { rolldownOptions: { moduleTypes: { ".js": "jsx" }, transform: { jsx: { runtime: "automatic" } } } },
   optimizeDeps: { rolldownOptions: { moduleTypes: { ".js": "jsx" } } },
   define: {
     "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV || "production"),
@@ -122,7 +129,7 @@ export default defineConfig({
   },
   server: {
     host: "127.0.0.1",
-    port: 20130,
+    port: 40404,
     strictPort: true,
     proxy: Object.fromEntries(
       ["/api", "/v1", "/i18n"].map((p) => [p, { target: NEXT_ORIGIN, changeOrigin: false }])
@@ -132,10 +139,10 @@ export default defineConfig({
   // server injects two module scripts into <head>, which the golden head does not have).
   preview: {
     host: "127.0.0.1",
-    port: 20130,
+    port: 40404,
     strictPort: true,
     proxy: Object.fromEntries(
       ["/api", "/v1", "/i18n"].map((p) => [p, { target: NEXT_ORIGIN, changeOrigin: false }])
     ),
   },
-});
+}));

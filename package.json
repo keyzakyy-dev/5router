@@ -1,16 +1,17 @@
 {
   "name": "5router-app",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "5Router routing engine and dashboard assets",
   "private": true,
   "engines": {
     "node": ">=20.18.1"
   },
   "scripts": {
-    "dev": "npm --prefix web run dev",
+    "dev": "node scripts/dev.mjs",
     "build": "npm --prefix web run build",
     "start": "cd rust && cargo run -p server",
     "cli:pack": "npm --prefix cli run pack:cli",
-    "cli:publish": "npm --prefix cli run publish:cli"
+    "cli:publish": "npm --prefix cli run publish:cli",
+    "dev:web": "npm --prefix web run dev"
   }
 }

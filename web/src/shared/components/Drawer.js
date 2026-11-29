@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+import Icon from "@/shared/components/Icon";
+
 import { cn } from "@/shared/utils/cn";
 
 export default function Drawer({
@@ -68,7 +70,7 @@ export default function Drawer({
             onClick={onClose}
             className="p-1.5 rounded-[10px] text-text-muted hover:bg-surface-2 hover:text-text-main transition-colors"
           >
-            <span className="material-symbols-outlined text-[20px]">close</span>
+            <Icon name="close" className="text-[20px]" />
           </button>
         </div>
 

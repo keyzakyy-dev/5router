@@ -203,7 +203,14 @@ async fn translate(State(state): State<Arc<AppState>>, body: Bytes) -> Response 
             let Some(model) = input.model.clone().filter(|m| !m.is_empty()) else {
                 return err_json(StatusCode::BAD_REQUEST, "provider and model required");
             };
-            let conn = active_connection(&state, &provider);
+            let Some(conn) = active_connection(&state, &provider) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "success": false, "error": format!("No active connection for provider: {provider}") })),
+                )
+                    .into_response();
+            };
+            let conn = Some(conn);
             let target = provider_models_core::target_format(&provider, conn.as_ref());
             let stream = client_body.get("stream") != Some(&Value::Bool(false));
             let mut translated = run_translate(
@@ -240,7 +247,7 @@ async fn translate(State(state): State<Arc<AppState>>, body: Bytes) -> Response 
             }))
             .into_response()
         }
-        _ => err_json(StatusCode::BAD_REQUEST, &format!("Unknown step: {step}")),
+        _ => err_json(StatusCode::BAD_REQUEST, "Invalid step (1-3)"),
     }
 }
 
@@ -338,23 +345,37 @@ fn mask_headers(headers: &Value) -> Value {
 #[derive(serde::Deserialize, Default)]
 struct SendBody {
     provider: Option<String>,
+    model: Option<String>,
     body: Option<Value>,
 }
 
 /// `POST /translator/send` — one live upstream call with the stored credential.
 async fn send(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
-    let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let body: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => return err_json(StatusCode::BAD_REQUEST, "Invalid JSON body"),
+    };
     let input: SendBody = serde_json::from_value(body).unwrap_or_default();
-    let Some(provider) = input.provider.filter(|p| !p.is_empty()) else {
-        return err_json(StatusCode::BAD_REQUEST, "provider is required");
+    let provider = input.provider.filter(|p| !p.is_empty());
+    let model = input.model.filter(|m| !m.is_empty());
+    let payload = input.body;
+
+    let (Some(provider), Some(model), Some(payload)) = (provider, model, payload) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "success": false, "error": "provider, model, and body required" })),
+        )
+            .into_response();
     };
-    let payload = input.body.unwrap_or_else(|| json!({}));
+
     let Some(conn) = active_connection(&state, &provider) else {
-        return err_json(
-            StatusCode::NOT_FOUND,
-            "No active connection for this provider",
-        );
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "success": false, "error": format!("No active connection for provider: {provider}") })),
+        )
+            .into_response();
     };
+
     let Some(url) = provider_registry::base_url(&provider) else {
         return err_json(StatusCode::BAD_REQUEST, "Provider has no base URL");
     };
@@ -365,30 +386,43 @@ async fn send(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         .header(header::CONTENT_TYPE, "application/json");
     if let Some(key) = conn.get("apiKey").and_then(Value::as_str) {
         req = req.bearer_auth(key);
+    } else if let Some(token) = conn.get("accessToken").and_then(Value::as_str) {
+        req = req.bearer_auth(token);
     }
+    let _ = &model;
     match req.json(&payload).send().await {
         Ok(res) => {
             let status =
                 StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let headers = res.headers().clone();
+            if !status.is_success() {
+                let error_text = res.text().await.unwrap_or_default();
+                return (
+                    status,
+                    Json(json!({
+                        "success": false,
+                        "error": format!("Provider error: {status}"),
+                        "details": error_text
+                    })),
+                )
+                    .into_response();
+            }
             let stream = res
                 .bytes_stream()
                 .map(move |chunk| chunk.map_err(std::io::Error::other));
-            let mut out = Response::builder().status(status);
-            for (name, value) in headers.iter() {
-                let key = name.as_str().to_ascii_lowercase();
-                if matches!(
-                    key.as_str(),
-                    "content-length" | "transfer-encoding" | "connection"
-                ) {
-                    continue;
-                }
-                out = out.header(name, value);
-            }
+            let out = Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .header(header::CACHE_CONTROL, "no-cache")
+                .header(header::CONNECTION, "keep-alive")
+                .header("Access-Control-Allow-Origin", "*");
             out.body(axum::body::Body::from_stream(stream))
                 .unwrap_or_else(|_| err_json(StatusCode::BAD_GATEWAY, "Bad upstream response"))
         }
-        Err(e) => err_json(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "success": false, "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 
@@ -409,25 +443,18 @@ async fn console_logs_clear() -> Response {
 
 /// `GET /api/translator/console-logs/stream` — the buffered history as `init`,
 /// then one event per batch, and `clear` when another tab clears the buffer.
-async fn console_logs_stream(
-    _state: State<Arc<AppState>>,
-) -> Sse<impl futures_core::Stream<Item = Result<Event, std::convert::Infallible>>> {
+async fn console_logs_stream(_state: State<Arc<AppState>>) -> Response {
     let buffer = crate::services::console_logs::buffer();
     let mut rx = buffer.subscribe();
     let initial = buffer.snapshot();
     let stream = async_stream::stream! {
         if !initial.is_empty() {
-            yield Ok(Event::default().data(
+            yield Ok::<Event, std::convert::Infallible>(Event::default().data(
                 json!({ "type": "init", "logs": initial }).to_string(),
             ));
         }
         loop {
             match rx.recv().await {
-                Ok(crate::services::console_logs::ConsoleEvent::Line(line)) => {
-                    yield Ok(Event::default().data(
-                        json!({ "type": "line", "line": line }).to_string(),
-                    ));
-                }
                 Ok(crate::services::console_logs::ConsoleEvent::Lines(lines)) => {
                     yield Ok(Event::default().data(
                         json!({ "type": "lines", "lines": lines }).to_string(),
@@ -445,10 +472,25 @@ async fn console_logs_stream(
             }
         }
     };
-    Sse::new(stream).keep_alive(
-        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(25)),
-    )
+    let mut res = Sse::new(stream)
+        .keep_alive(
+            axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(25)),
+        )
+        .into_response();
+    for (name, value) in CONSOLE_LOG_SSE_HEADERS {
+        res.headers_mut().insert(name, value.parse().unwrap());
+    }
+    res
 }
+
+/// `stream/route.js:84-89` — the response headers the source sets on the console
+/// stream. Without `no-transform` a compressing proxy buffers it, and without
+/// `X-Accel-Buffering` nginx holds the events until the connection closes.
+const CONSOLE_LOG_SSE_HEADERS: [(header::HeaderName, &str); 3] = [
+    (header::CACHE_CONTROL, "no-cache, no-transform"),
+    (header::CONNECTION, "keep-alive"),
+    (header::HeaderName::from_static("x-accel-buffering"), "no"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -460,6 +502,18 @@ mod tests {
         assert!(allowed_path("../../etc/passwd").is_none());
         assert!(allowed_path("/etc/passwd").is_none());
         assert!(allowed_path("8_extra.json").is_none());
+    }
+
+    #[test]
+    fn console_stream_sets_the_sources_own_headers() {
+        let mut found: Vec<(String, &str)> = Vec::new();
+        for (name, value) in CONSOLE_LOG_SSE_HEADERS.iter() {
+            found.push((name.as_str().to_string(), value));
+        }
+        let pairs: Vec<(&str, &str)> = found.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        assert!(pairs.contains(&("cache-control", "no-cache, no-transform")));
+        assert!(pairs.contains(&("connection", "keep-alive")));
+        assert!(pairs.contains(&("x-accel-buffering", "no")));
     }
 
     #[test]

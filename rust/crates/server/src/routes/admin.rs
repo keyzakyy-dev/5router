@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -218,29 +218,29 @@ fn sanitize_upstream_model_id(raw: Option<&Value>) -> Option<String> {
     Some(s.to_string())
 }
 
-const STT_TRANSPORTS: &[&str] = &["openai", "deepgram", "elevenlabs", "assemblyai", "whisper"];
+/// `STT_TRANSPORT_META` keys (`src/shared/constants/models.js:55`) — the exact
+/// set the dashboard's transport select offers and the API accepts. Unknown or
+/// mistyped values are silently dropped, the same policy `sanitizeCaps` applies.
+const STT_TRANSPORTS: &[&str] = &["gemini-live"];
 
 async fn custom_post(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let provider_alias = body.get("providerAlias");
-    let id = body.get("id");
-    let (Some(provider_alias), Some(id)) = (
-        provider_alias.and_then(Value::as_str),
-        id.and_then(Value::as_str),
-    ) else {
+    let pa_val = body.get("providerAlias");
+    let id_val = body.get("id");
+    let (Some(pa_val), Some(id_val)) = (pa_val, id_val) else {
         return err_json(StatusCode::BAD_REQUEST, "providerAlias and id required");
     };
-    // Both are identifiers; a non-string would be stored with a different shape.
-    if !body
-        .get("providerAlias")
-        .map(Value::is_string)
-        .unwrap_or(false)
-        || !body.get("id").map(Value::is_string).unwrap_or(false)
-    {
+    if pa_val.is_null() || id_val.is_null() {
+        return err_json(StatusCode::BAD_REQUEST, "providerAlias and id required");
+    }
+    let (Some(provider_alias), Some(id)) = (pa_val.as_str(), id_val.as_str()) else {
         return err_json(
             StatusCode::BAD_REQUEST,
             "providerAlias and id must be strings",
         );
+    };
+    if provider_alias.is_empty() || id.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "providerAlias and id required");
     }
     let ty = body.get("type").and_then(Value::as_str).unwrap_or("llm");
     let caps = sanitize_caps(body.get("caps"));
@@ -329,6 +329,8 @@ async fn catalog_sync_post() -> Response {
     )
 }
 
+/// `POST /api/models/test` — ping a single model via internal completions,
+/// embeddings, or images, matching `src/app/api/models/test/ping.js`.
 async fn model_test(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let Some(model) = body
@@ -339,37 +341,211 @@ async fn model_test(State(state): State<Arc<AppState>>, body: Bytes) -> Response
         return err_json(StatusCode::BAD_REQUEST, "Model required");
     };
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("llm");
-    // The source pings its own `/v1` endpoint; the port resolves the key the same
-    // way and reports the result shape so the card can render either way.
-    let (provider, model_id) = match model.split_once('/') {
-        Some((p, m)) => (p.to_string(), m.to_string()),
-        None => ("".to_string(), model.to_string()),
+
+    // Internal bearer API key from DB (prefer unrestricted key)
+    let api_key = db_repos::api_keys::get_api_keys(&state.db)
+        .ok()
+        .and_then(|keys| {
+            let active: Vec<Value> = keys
+                .into_iter()
+                .filter(|k| k.get("isActive") != Some(&Value::Bool(false)))
+                .collect();
+            active
+                .iter()
+                .find(|k| k.pointer("/access/restricted").and_then(Value::as_bool) == Some(false))
+                .or_else(|| active.first())
+                .and_then(|k| k.get("key").and_then(Value::as_str).map(String::from))
+        });
+
+    let port = state.config.bind.port;
+    let url = format!("http://127.0.0.1:{port}/v1/audio/transcriptions");
+    let is_stt = kind == "stt";
+
+    let start = std::time::Instant::now();
+    let mut req = if is_stt {
+        // `createSilentWavFile` — a 250 ms, 16 kHz, mono 16-bit WAV.
+        let boundary = "----5router-model-test";
+        let wav = create_silent_wav();
+        let mut bytes = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n"
+        )
+        .into_bytes();
+        bytes.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        bytes.extend_from_slice(&wav);
+        bytes.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        state
+            .http
+            .post(&url)
+            .timeout(std::time::Duration::from_secs(15))
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(bytes)
+    } else {
+        let endpoint = match kind {
+            "embedding" => "/v1/embeddings",
+            "image" => "/v1/images/generations",
+            _ => "/v1/chat/completions",
+        };
+        let url = format!("http://127.0.0.1:{port}{endpoint}");
+        let probe_body = match kind {
+            "embedding" => json!({ "model": model, "input": "test" }),
+            "image" => json!({ "model": model, "prompt": "test" }),
+            _ => json!({
+                "model": model,
+                "max_tokens": 1024,
+                "stream": false,
+                "messages": [{"role": "user", "content": "hi"}]
+            }),
+        };
+        state
+            .http
+            .post(&url)
+            .timeout(std::time::Duration::from_secs(15))
+            .json(&probe_body)
     };
-    let resolved = provider_registry::ui::provider_by_alias(&provider)
-        .and_then(|p| p.get("id").and_then(Value::as_str).map(String::from))
-        .unwrap_or(provider);
-    let known = provider_models_core::provider_models(&resolved);
-    let exists = known
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .any(|m| m.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
-        })
-        .unwrap_or(false);
-    let _ = &state;
-    Json(json!({
-        "ok": exists,
-        "model": model,
-        "kind": kind,
-        "provider": resolved,
-        "error": if exists { Value::Null } else { json!("Unknown model") },
-    }))
-    .into_response()
+
+    if let Some(key) = &api_key {
+        req = req.bearer_auth(key);
+    }
+
+    match req.send().await {
+        Ok(resp) => {
+            let latency_ms = start.elapsed().as_millis() as u64;
+            let status = resp.status().as_u16();
+            if resp.status().is_success() {
+                let parsed: Value = resp.json().await.unwrap_or(Value::Null);
+                let ok = match kind {
+                    "embedding" | "image" => parsed
+                        .get("data")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty()),
+                    "stt" => parsed
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| !t.trim().is_empty()),
+                    _ => parsed
+                        .get("choices")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty()),
+                };
+                let error = if ok {
+                    Value::Null
+                } else if kind == "stt" {
+                    json!("Provider returned no transcription text for this model")
+                } else {
+                    json!("Provider returned no choices/data for this model")
+                };
+                Json(json!({
+                    "ok": ok,
+                    "latencyMs": latency_ms,
+                    "error": error,
+                    "status": status,
+                }))
+                .into_response()
+            } else {
+                let raw_text = resp.text().await.unwrap_or_default();
+                let detail = extract_model_test_error(&raw_text);
+                let err_msg = format!(
+                    "HTTP {status}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {detail}")
+                    }
+                );
+                Json(json!({
+                    "ok": false,
+                    "latencyMs": latency_ms,
+                    "error": err_msg,
+                    "status": status,
+                }))
+                .into_response()
+            }
+        }
+        Err(e) => {
+            let latency_ms = start.elapsed().as_millis() as u64;
+            Json(json!({
+                "ok": false,
+                "latencyMs": latency_ms,
+                "error": e.to_string(),
+                "status": Value::Null,
+            }))
+            .into_response()
+        }
+    }
 }
 
 // ------------------------------------------------------------------ database
 
-/// `verifyDashboardPassword(request.headers.get("x-5r-password"))`.
+/// Oracle order: `error.message` → `msg` → `message` → `error`, then raw text
+/// truncated to 240 chars.
+/// `createSilentWavFile` (`ping.js`) — a 250 ms, 16 kHz, mono, 16-bit WAV.
+fn create_silent_wav() -> Vec<u8> {
+    let sample_rate = 16000u32;
+    let channels = 1u16;
+    let bits_per_sample = 16u16;
+    let duration_ms = 250u32;
+    let sample_count = (sample_rate * duration_ms / 1000).max(1);
+    let data_size = sample_count * channels as u32 * (bits_per_sample as u32 / 8);
+    let mut view = Vec::with_capacity(44 + data_size as usize);
+    view.extend_from_slice(b"RIFF");
+    view.extend_from_slice(&(36 + data_size).to_le_bytes());
+    view.extend_from_slice(b"WAVE");
+    view.extend_from_slice(b"fmt ");
+    view.extend_from_slice(&16u32.to_le_bytes());
+    view.extend_from_slice(&1u16.to_le_bytes());
+    view.extend_from_slice(&channels.to_le_bytes());
+    view.extend_from_slice(&sample_rate.to_le_bytes());
+    view.extend_from_slice(
+        &(sample_rate * channels as u32 * (bits_per_sample as u32 / 8)).to_le_bytes(),
+    );
+    view.extend_from_slice(&(channels * (bits_per_sample / 8)).to_le_bytes());
+    view.extend_from_slice(&bits_per_sample.to_le_bytes());
+    view.extend_from_slice(b"data");
+    view.extend_from_slice(&data_size.to_le_bytes());
+    view.resize(44 + data_size as usize, 0);
+    view
+}
+
+fn extract_model_test_error(raw_text: &str) -> String {
+    serde_json::from_str::<Value>(raw_text)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("msg"))
+                .or_else(|| v.get("message"))
+                .or_else(|| v.get("error"))
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .unwrap_or_else(|| {
+            let truncated: String = raw_text.chars().take(240).collect();
+            if raw_text.chars().count() > 240 {
+                format!("{truncated}...")
+            } else {
+                truncated
+            }
+        })
+}
+
+/// `verifyDashboardPassword(request.headers.get("x-9r-password"))` — the
+/// dashboard's own export/import form still sends the pre-rebrand header name
+/// (`profile/page.js:670`), so both spellings are read.
+fn password_header(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-5r-password")
+        .or_else(|| headers.get("x-9r-password"))
+        .and_then(|v| v.to_str().ok())
+        .map(String::from)
+}
+
 fn password_ok(state: &AppState, supplied: Option<&str>) -> bool {
     let Some(given) = supplied.filter(|g| !g.is_empty()) else {
         return false;
@@ -386,20 +562,24 @@ fn password_ok(state: &AppState, supplied: Option<&str>) -> bool {
     bcrypt::verify(given, &stored).unwrap_or(false)
 }
 
-/// `isCliRequest(request)` — the peer token proves the caller is the local CLI.
+/// `isCliRequest(request)` — the salted machine id proves the caller is the local
+/// CLI (`dashboardGuard.js:17` compares the header to `getCliToken()`, not to a
+/// per-process peer token). The shipped CLI still sends the pre-rebrand
+/// `x-9r-cli-token`, so both spellings are read.
 fn is_cli_request(state: &AppState, headers: &HeaderMap) -> bool {
+    let Some(expected) = state.cli_token() else {
+        return false;
+    };
     headers
-        .get("x-5r-cli-token")
+        .get(auth_core::CLI_TOKEN_HEADER)
+        .or_else(|| headers.get(auth_core::LEGACY_CLI_TOKEN_HEADER))
         .and_then(|v| v.to_str().ok())
-        .map(|v| v == state.peer_token.as_str())
+        .map(|v| v == expected)
         .unwrap_or(false)
 }
 
 async fn database_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let supplied = headers
-        .get("x-5r-password")
-        .and_then(|v| v.to_str().ok())
-        .map(String::from);
+    let supplied = password_header(&headers);
     if !is_cli_request(&state, &headers) && !password_ok(&state, supplied.as_deref()) {
         return err_json(StatusCode::UNAUTHORIZED, "Invalid password");
     }
@@ -602,6 +782,38 @@ fn schedule_exit() {
 mod tests {
     use super::*;
 
+    /// The dashboard's export/import form still sends `x-9r-password`
+    /// (`profile/page.js:670`); reading only the rebranded name answered 401 for
+    /// every export.
+    #[test]
+    fn password_header_reads_both_spellings() {
+        let with = |pairs: &[(&str, &str)]| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.insert(
+                    axum::http::HeaderName::try_from(*k).unwrap(),
+                    v.parse().unwrap(),
+                );
+            }
+            h
+        };
+        assert_eq!(
+            password_header(&with(&[("x-9r-password", "pw")])).as_deref(),
+            Some("pw")
+        );
+        assert_eq!(
+            password_header(&with(&[("x-5r-password", "pw2")])).as_deref(),
+            Some("pw2")
+        );
+        // The rebranded name wins when both are present.
+        assert_eq!(
+            password_header(&with(&[("x-5r-password", "new"), ("x-9r-password", "old")]))
+                .as_deref(),
+            Some("new")
+        );
+        assert!(password_header(&HeaderMap::new()).is_none());
+    }
+
     #[test]
     fn locks_read_only_future_timestamps() {
         let future = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
@@ -627,6 +839,63 @@ mod tests {
             Some(json!({ "vision": true, "audio": false }))
         );
         assert_eq!(sanitize_caps(Some(&json!({ "nope": 1 }))), None);
+    }
+
+    #[tokio::test]
+    async fn custom_post_validates_types_matching_source() {
+        let state = crate::test_support::state();
+        let app = router().with_state(state);
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        // Number for providerAlias -> 400 "providerAlias and id must be strings"
+        let req = Request::builder()
+            .uri("/api/models/custom")
+            .method("POST")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                r#"{"providerAlias": 123, "id": "m1"}"#,
+            ))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"], "providerAlias and id must be strings");
+
+        // Missing id -> 400 "providerAlias and id required"
+        let req = Request::builder()
+            .uri("/api/models/custom")
+            .method("POST")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(r#"{"providerAlias": "p1"}"#))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"], "providerAlias and id required");
+    }
+    #[test]
+    fn model_test_error_detail_falls_back_to_msg_then_message_then_error() {
+        assert_eq!(
+            extract_model_test_error(r#"{"error":{"message":"bad"}}"#),
+            "bad"
+        );
+        assert_eq!(
+            extract_model_test_error(r#"{"msg":"msg-only"}"#),
+            "msg-only"
+        );
+        assert_eq!(extract_model_test_error(r#"{"message":"msg2"}"#), "msg2");
+        assert_eq!(
+            extract_model_test_error(r#"{"error":"err-string"}"#),
+            "err-string"
+        );
+        assert_eq!(extract_model_test_error(r#"{"data":1}"#), r#"{"data":1}"#);
     }
 
     #[test]

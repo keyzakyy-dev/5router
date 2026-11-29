@@ -426,20 +426,12 @@ async fn pxpipe_status(State(state): State<Arc<AppState>>) -> Response {
         "autoInstall".into(),
         json!(settings_bool(&settings, "pxpipeAutoInstall")),
     );
-    body.insert(
-        "minChars".into(),
-        settings
-            .get("pxpipeMinChars")
-            .cloned()
-            .unwrap_or(Value::Null),
-    );
-    body.insert(
-        "timeoutMs".into(),
-        settings
-            .get("pxpipeTimeoutMs")
-            .cloned()
-            .unwrap_or(Value::Null),
-    );
+    if let Some(v) = settings.get("pxpipeMinChars").cloned() {
+        body.insert("minChars".into(), v);
+    }
+    if let Some(v) = settings.get("pxpipeTimeoutMs").cloned() {
+        body.insert("timeoutMs".into(), v);
+    }
     Json(Value::Object(body)).into_response()
 }
 
@@ -461,14 +453,31 @@ async fn pxpipe_health(State(state): State<Arc<AppState>>) -> Response {
         )
         .into_response();
     }
+    // Step 2: module loads (service.js:33-38)
+    if let Err(err) = pxpipe::load_check(&data_dir).await {
+        checks.push(json!({
+            "id": "module",
+            "label": "Transform module loads",
+            "ok": false,
+            "detail": err,
+        }));
+        return Json(json!({
+            "healthy": false,
+            "checks": checks,
+            "error": format!("Cannot load module: {err}"),
+        }))
+        .into_response();
+    }
+    checks.push(json!({
+        "id": "module",
+        "label": "Transform module loads",
+        "ok": true,
+        "detail": version.as_ref().and_then(Value::as_str).map(|v| format!("v{v}")),
+    }));
+
+    // Step 3: test request transforms (service.js:40-47)
     match pxpipe::self_test(&data_dir).await {
         Ok(test) => {
-            checks.push(json!({
-                "id": "module",
-                "label": "Transform module loads",
-                "ok": true,
-                "detail": version,
-            }));
             let detail = format!(
                 "{}ms ({})",
                 test.get("durationMs").and_then(Value::as_i64).unwrap_or(0),
@@ -482,17 +491,17 @@ async fn pxpipe_health(State(state): State<Arc<AppState>>) -> Response {
             }));
             Json(json!({ "healthy": true, "checks": checks, "error": Value::Null })).into_response()
         }
-        Err(message) => {
+        Err(err) => {
             checks.push(json!({
-                "id": "module",
-                "label": "Transform module loads",
+                "id": "transform",
+                "label": "Test request transforms",
                 "ok": false,
-                "detail": message,
+                "detail": err,
             }));
             Json(json!({
                 "healthy": false,
                 "checks": checks,
-                "error": format!("Cannot load module: {message}"),
+                "error": format!("Self-test failed: {err}"),
             }))
             .into_response()
         }
@@ -542,10 +551,34 @@ fn clamped_limit(raw: Option<&String>, fallback: usize) -> usize {
         .unwrap_or(fallback)
 }
 
+/// JS `Math.min(Number(value) || 100, 500)` — preserves the sign of a negative
+/// limit so `events.slice(-limit)` semantics (drop the first `|limit|`) work.
+fn js_limit(raw: Option<&String>) -> i64 {
+    let n = raw.and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let n = if n == 0.0 { 100.0 } else { n };
+    (n.min(500.0)) as i64
+}
+
+/// `readPxpipeEvents({limit}).reverse()` — `slice`limit)` mirrors JS: positive
+/// keeps the last `limit` (ascending) then reverses to newest-first; negative
+/// drops the first `|limit|` then reverses.
+fn slice_reverse(asc: Vec<Value>, limit: i64) -> Vec<Value> {
+    if limit > 0 {
+        asc.into_iter().rev().take(limit as usize).collect()
+    } else if limit < 0 {
+        let mut v: Vec<Value> = asc.into_iter().skip((-limit) as usize).collect();
+        v.reverse();
+        v
+    } else {
+        let mut v = asc;
+        v.reverse();
+        v
+    }
+}
+
 async fn pxpipe_logs(State(state): State<Arc<AppState>>, Query(q): Query<LimitQuery>) -> Response {
-    let limit = clamped_limit(q.limit.as_ref(), 100);
-    let mut events = pxpipe::read_events(&state.config.data_dir, None, Some(limit));
-    events.reverse();
+    let asc = pxpipe::read_events(&state.config.data_dir, None, None);
+    let events = slice_reverse(asc, js_limit(q.limit.as_ref()));
     Json(json!({
         "installLog": pxpipe::install_log_tail(&state.config.data_dir, 200),
         "events": events,
@@ -564,11 +597,18 @@ async fn pxpipe_start(State(state): State<Arc<AppState>>) -> Response {
         .and_then(Value::as_bool)
         != Some(true)
     {
-        return err_with_code(
-            StatusCode::CONFLICT,
-            "PXPIPE is not installed",
-            Some("NOT_INSTALLED"),
-        );
+        let settings = settings(&state).await;
+        if !settings_bool(&settings, "pxpipeAutoInstall") {
+            return err_with_code(
+                StatusCode::CONFLICT,
+                "PXPIPE is not installed",
+                Some("NOT_INSTALLED"),
+            );
+        }
+        let data_dir = state.config.data_dir.clone();
+        if let Err((err, code)) = pxpipe::install(&data_dir).await {
+            return err_with_code(StatusCode::INTERNAL_SERVER_ERROR, &err, code);
+        }
     }
     let data_dir = state.config.data_dir.clone();
     match pxpipe::self_test(&data_dir).await {
@@ -773,7 +813,9 @@ async fn tailscale_disable(State(state): State<Arc<AppState>>) -> Response {
 async fn tailscale_check(State(state): State<Arc<AppState>>) -> Response {
     let data_dir = state.config.data_dir.clone();
     let installed = tailscale::is_installed(&data_dir);
-    let daemon_running = installed && tailscale::is_system_daemon_running(&data_dir).await;
+    let custom_daemon_running = installed && tailscale::is_custom_daemon_running(&data_dir).await;
+    let system_daemon_running = installed && tailscale::is_system_daemon_running(&data_dir).await;
+    let daemon_running = custom_daemon_running || system_daemon_running;
     let logged_in = daemon_running && tailscale::is_logged_in(&data_dir).await;
     Json(json!({
         "installed": installed,
@@ -782,8 +824,8 @@ async fn tailscale_check(State(state): State<Arc<AppState>>) -> Response {
         "brewAvailable": std::path::Path::new("/opt/homebrew/bin/brew").exists()
             || std::path::Path::new("/usr/local/bin/brew").exists(),
         "daemonRunning": daemon_running,
-        "customDaemonRunning": false,
-        "systemDaemonRunning": daemon_running,
+        "customDaemonRunning": custom_daemon_running,
+        "systemDaemonRunning": system_daemon_running,
         "hasCachedPassword": false,
     }))
     .into_response()
@@ -903,6 +945,23 @@ async fn mcp_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pxpipe_slice_reverse_matches_js_slice_negative_and_positive() {
+        let v: Vec<Value> = (1..=5).map(|n| json!(n)).collect();
+        assert_eq!(
+            slice_reverse(v.clone(), 3),
+            vec![json!(5), json!(4), json!(3)]
+        );
+        assert_eq!(
+            slice_reverse(v.clone(), -2),
+            vec![json!(5), json!(4), json!(3)]
+        );
+        assert_eq!(
+            slice_reverse(v, 10),
+            vec![json!(5), json!(4), json!(3), json!(2), json!(1)]
+        );
+    }
 
     #[test]
     fn loopback_host_detection() {

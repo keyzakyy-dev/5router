@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Icon from "@/shared/components/Icon";
+
 import { CardSkeleton } from "@/shared/components";
 import { CLI_TOOLS, MITM_TOOLS } from "@/shared/constants/cliTools";
 import { MitmLinkCard } from "./components";
@@ -52,7 +54,7 @@ export default function CLIToolsPageClient({ machineId }) {
       </div>
       <div className="flex flex-col gap-3 sm:gap-4">
         <div className="flex items-center gap-2 px-1">
-          <span className="material-symbols-outlined text-[18px] text-primary">security</span>
+          <Icon name="security" className="text-[18px] text-primary" />
           <h2 className="text-sm font-semibold text-text-main">MITM Tools</h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">

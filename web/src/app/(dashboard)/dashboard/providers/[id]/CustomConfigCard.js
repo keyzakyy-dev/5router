@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Icon from "@/shared/components/Icon";
+
 import PropTypes from "prop-types";
 import { Card, Badge } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
@@ -94,15 +96,13 @@ export default function CustomConfigCard({ providerId }) {
         className="flex w-full items-center justify-between text-left"
       >
         <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-primary text-[20px]">tune</span>
+          <Icon name="tune" className="text-primary text-[20px]" />
           <span className="text-sm font-semibold">Custom Headers</span>
           {hasOverride && (
             <Badge variant="success" size="sm">Active</Badge>
           )}
         </div>
-        <span className="material-symbols-outlined text-text-muted">
-          {expanded ? "expand_less" : "expand_more"}
-        </span>
+        <Icon name={expanded ? "expand_less" : "expand_more"} className="text-text-muted" />
       </button>
 
       {expanded && (
@@ -135,7 +135,7 @@ export default function CustomConfigCard({ providerId }) {
                     onClick={() => setRows((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : [{ name: "", value: "" }]))}
                     className="shrink-0 text-text-muted hover:text-red-500"
                   >
-                    <span className="material-symbols-outlined text-[18px]">delete</span>
+                    <Icon name="delete" className="text-[18px]" />
                   </button>
                 </div>
               );
@@ -148,7 +148,7 @@ export default function CustomConfigCard({ providerId }) {
               onClick={() => setRows((prev) => [...prev, { name: "", value: "" }])}
               className="flex items-center gap-1 text-xs text-primary hover:underline"
             >
-              <span className="material-symbols-outlined text-[16px]">add</span>
+              <Icon name="add" className="text-[16px]" />
               Add header
             </button>
             <div className="flex gap-2">

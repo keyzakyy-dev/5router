@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Icon from "@/shared/components/Icon";
+
 import { Card, ModelSelectModal } from "@/shared/components";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
@@ -81,16 +83,14 @@ export default function DefaultToolCard({ toolId, tool, isExpanded, onToggle, ba
               onClick={() => handleCopy(modelValue, "model")}
               className="shrink-0 px-3 py-2 bg-bg-secondary hover:bg-bg-tertiary rounded-lg border border-border transition-colors"
             >
-              <span className="material-symbols-outlined text-lg">
-                {copiedField === "model" ? "check" : "content_copy"}
-              </span>
+              <Icon name={copiedField === "model" ? "check" : "content_copy"} className="text-lg" />
             </button>
             <button
               onClick={() => setModelValue("")}
               className="p-2 text-text-muted hover:text-red-500 rounded transition-colors"
               title="Clear"
             >
-              <span className="material-symbols-outlined text-lg">close</span>
+              <Icon name="close" className="text-lg" />
             </button>
           </>
         )}
@@ -129,7 +129,7 @@ export default function DefaultToolCard({ toolId, tool, isExpanded, onToggle, ba
           
           return (
             <div key={index} className={`flex items-start gap-3 p-3 rounded-lg border ${bgClass}`}>
-              <span className={`material-symbols-outlined text-lg ${iconClass}`}>{icon}</span>
+              <Icon name={icon} className={`text-lg ${iconClass}`} />
               <p className={`text-sm ${textClass}`}>{note.text}</p>
             </div>
           );
@@ -173,9 +173,7 @@ export default function DefaultToolCard({ toolId, tool, isExpanded, onToggle, ba
                       onClick={() => handleCopy(item.value, `${item.step}-${item.title}`)}
                       className="shrink-0 px-3 py-2 bg-bg-secondary hover:bg-bg-tertiary rounded-lg border border-border transition-colors"
                     >
-                      <span className="material-symbols-outlined text-lg">
-                        {copiedField === `${item.step}-${item.title}` ? "check" : "content_copy"}
-                      </span>
+                      <Icon name={copiedField === `${item.step}-${item.title}` ? "check" : "content_copy"} className="text-lg" />
                     </button>
                   )}
                 </div>
@@ -192,9 +190,7 @@ export default function DefaultToolCard({ toolId, tool, isExpanded, onToggle, ba
                 onClick={() => handleCopy(tool.codeBlock.code, "codeblock")}
                 className="flex items-center gap-1 px-2 py-1 text-xs bg-bg-secondary hover:bg-bg-tertiary rounded border border-border transition-colors"
               >
-                <span className="material-symbols-outlined text-sm">
-                  {copiedField === "codeblock" ? "check" : "content_copy"}
-                </span>
+                <Icon name={copiedField === "codeblock" ? "check" : "content_copy"} className="text-sm" />
                 {copiedField === "codeblock" ? "Copied!" : "Copy"}
               </button>
             </div>
@@ -224,7 +220,7 @@ export default function DefaultToolCard({ toolId, tool, isExpanded, onToggle, ba
       );
     }
     if (tool.icon) {
-      return <span className="material-symbols-outlined text-xl" style={{ color: tool.color }}>{tool.icon}</span>;
+      return <Icon name={tool.icon} className="text-xl" style={{ color: tool.color }} />;
     }
     const iconSrc = getProviderIconSrc(toolId);
     if (!iconSrc) {
@@ -260,7 +256,7 @@ export default function DefaultToolCard({ toolId, tool, isExpanded, onToggle, ba
             <p className="text-xs text-text-muted truncate">{tool.description}</p>
           </div>
         </div>
-        <span className={`material-symbols-outlined text-text-muted text-[20px] transition-transform ${isExpanded ? "rotate-180" : ""}`}>expand_more</span>
+        <Icon name="expand_more" className={`text-text-muted text-[20px] transition-transform ${isExpanded ? "rotate-180" : ""}`} />
       </div>
 
       {isExpanded && (

@@ -1,5 +1,5 @@
-/* Port of next/font/google's emitted CSS for `Inter({subsets:["latin"],variable:"--font-inter"})`.
-   The font-face list is web/public/fonts/inter.css; this file is the variable + fallback
-   metrics Next also generated, kept byte-identical so the dashboard's typography does not shift. */
-@font-face{font-family:Inter Fallback;src:local(Arial);ascent-override:90.44%;descent-override:22.52%;line-gap-override:0.0%;size-adjust:107.12%}
-._09p2wq_variable{--font-inter:"Inter", "Inter Fallback"}
+/* Google Sans (latin + latin-ext) with a metric-matched fallback, so nothing reflows while
+   the webfont loads. Overrides come from the font's own hhea values (upm 1000, ascent 966,
+   descent -286, gap 0) against Arial's; the face list is web/public/fonts/fonts.css. */
+@font-face{font-family:"Google Sans Fallback";src:local(Arial);ascent-override:96.6%;descent-override:28.6%;line-gap-override:0%;size-adjust:100%}
+._09p2wq_variable{--font-inter:"Google Sans", "Google Sans Fallback";--font-sans:"Google Sans", "Google Sans Fallback", system-ui, sans-serif}

@@ -201,6 +201,45 @@ pub async fn install(data_dir: &str) -> Result<Value, (String, Option<&'static s
 
 /// `selfTest()` via a Node child process: import the entry, run the same
 /// synthetic Claude request, report `{ok, reason, durationMs}`.
+/// Port of `loadPxpipe()` (loader.js): import the entry module only, without
+/// running a transform. Used by the health check's "Transform module loads"
+/// step, so a module import failure is reported separately from a transform
+/// failure (route.js `runHealthCheck`).
+pub async fn load_check(data_dir: &str) -> Result<Value, String> {
+    let entry = library_entry(data_dir);
+    if !entry.is_file() {
+        return Err("PXPIPE is not installed".into());
+    }
+    let entry_url = format!("file://{}", entry.to_string_lossy());
+    let script = r#"
+const entry = process.argv[1];
+await import(entry);
+process.stdout.write(JSON.stringify({ ok: true }));
+"#;
+    let version = install_info(data_dir)
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("0")
+        .to_string();
+    let out = tokio::process::Command::new("node")
+        .args(["--input-type=module", "-e", script])
+        .arg(format!("{entry_url}?v={version}"))
+        .env("PATH", extended_path())
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("Cannot load module: {e}"))?;
+    if !out.status.success() {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if msg.is_empty() {
+            "Cannot load module".into()
+        } else {
+            msg
+        });
+    }
+    Ok(json!({ "ok": true }))
+}
+
 pub async fn self_test(data_dir: &str) -> Result<Value, String> {
     let entry = library_entry(data_dir);
     if !entry.is_file() {
@@ -427,9 +466,10 @@ fn finalize(totals: &mut serde_json::Map<String, Value>) {
 }
 
 fn local_day_key(ts_ms: i64) -> String {
-    use chrono::{Local, TimeZone};
-    Local
-        .timestamp_millis_opt(ts_ms)
+    // The JS keys timeline buckets by `new Date(ts).toISOString().slice(0,10)`,
+    // i.e. the UTC calendar day, so match that rather than local date text.
+    use chrono::{TimeZone, Utc};
+    Utc.timestamp_millis_opt(ts_ms)
         .single()
         .map(|d| d.format("%Y-%m-%d").to_string())
         .unwrap_or_default()

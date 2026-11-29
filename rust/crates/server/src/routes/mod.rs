@@ -11,11 +11,16 @@
 //! directly — there is no second hop — which yields the same external contract.
 
 pub mod admin;
+pub mod antigravity_image;
 pub mod auth;
 pub mod chat;
 pub mod cli_tools;
+pub mod codex_image;
 pub mod combo_presets;
+pub mod combo_run;
 pub mod combos;
+pub mod fetch;
+pub mod fetch_route;
 
 #[cfg(test)]
 mod crud_tests;
@@ -37,13 +42,18 @@ pub mod provider_nodes;
 pub mod providers;
 pub mod proxy_pools;
 pub mod saml;
+pub mod search;
 pub mod services;
 pub mod settings;
+pub mod stt;
 pub mod systemone;
 pub mod translator;
+pub mod tts;
+pub mod tts_adapters;
 pub mod usage;
 pub mod usage_connection;
 pub mod v1;
+pub mod video_adapters;
 pub mod video_executor;
 pub mod videos;
 pub mod xiaomi_mimo;

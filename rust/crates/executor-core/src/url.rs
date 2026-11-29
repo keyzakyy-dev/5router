@@ -34,6 +34,31 @@ fn strip_one_trailing_slash(s: &str) -> &str {
     s.strip_suffix('/').unwrap_or(s)
 }
 
+/// Strip a trailing `(level)` thinking suffix (`/\([^()]+\)\s*$/`) and trim.
+pub fn opencode_base_model(model: &str) -> &str {
+    let trimmed = model.trim_end();
+    if let Some(without_close) = trimmed.strip_suffix(')') {
+        if let Some(open) = without_close.rfind('(') {
+            if open + 1 < without_close.len() && !without_close[open + 1..].contains('(') {
+                return without_close[..open].trim();
+            }
+        }
+    }
+    model.trim()
+}
+
+pub fn is_opencode_responses_model(model: &str) -> bool {
+    let base = opencode_base_model(model);
+    matches!(
+        base,
+        "muse-spark-1.2-contributor-free" | "muse-spark-1.3-contributor-free"
+    ) || model_helpers_core::is_muse_spark_model(&Value::String(base.to_string()))
+}
+
+pub fn is_opencode_messages_model(model: &str) -> bool {
+    opencode_base_model(model) == "union-alpha"
+}
+
 /// `this.config.baseUrls || (this.config.baseUrl ? [this.config.baseUrl] : [])`.
 pub fn get_base_urls(exec: &ExecutorConfig) -> Vec<String> {
     if let Some(Value::Array(items)) = exec.config().get("baseUrls") {
@@ -121,6 +146,30 @@ pub fn build_url(
 ) -> Result<Option<String>, String> {
     let _ = url_index;
     let provider = exec.provider();
+
+    // `executors/opencode.js` overrides `buildUrl` outright: every lane lives
+    // under `/inference/v1/*` (the free tier moved off `/zen/v1`, which now
+    // answers 403 FreeTierError), and the endpoint follows the model family.
+    // Checked first because the override replaces the whole default method.
+    if provider == "opencode" || provider == "oc" {
+        let base = exec
+            .config()
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://opencode.ai");
+        let endpoint = if is_opencode_responses_model(model) {
+            "/inference/v1/responses"
+        } else if is_opencode_messages_model(model) {
+            "/inference/v1/messages"
+        } else {
+            "/inference/v1/chat/completions"
+        };
+        return Ok(Some(format!(
+            "{}{endpoint}",
+            strip_one_trailing_slash(base)
+        )));
+    }
 
     // Xiaomi MiMo account route (`executors/xiaomi-mimo.js`): account-route
     // models resolve the account-service URL before the default path.
@@ -375,5 +424,54 @@ mod tests {
         assert_eq!(u.pathname, "/");
 
         assert!(parse_absolute_url("not a url").is_none());
+    }
+
+    /// `executors/opencode.js#buildUrl` — the endpoint follows the model family
+    /// and never falls back to the bare `baseUrl`.
+    #[test]
+    fn opencode_routes_each_model_family_to_its_inference_endpoint() {
+        let base = "https://opencode.ai";
+        assert_eq!(
+            url_of("opencode", "big-pickle", true, &json!({})),
+            format!("{base}/inference/v1/chat/completions")
+        );
+        assert_eq!(
+            url_of("opencode", "jev-1.13-free", true, &json!({})),
+            format!("{base}/inference/v1/chat/completions")
+        );
+        // Responses lane: the declared pair plus every muse-spark id.
+        assert_eq!(
+            url_of(
+                "opencode",
+                "muse-spark-1.2-contributor-free",
+                true,
+                &json!({})
+            ),
+            format!("{base}/inference/v1/responses")
+        );
+        assert_eq!(
+            url_of(
+                "opencode",
+                "muse-spark-1.3-contributor(high)",
+                true,
+                &json!({})
+            ),
+            format!("{base}/inference/v1/responses")
+        );
+        // Messages lane.
+        assert_eq!(
+            url_of("opencode", "union-alpha", true, &json!({})),
+            format!("{base}/inference/v1/messages")
+        );
+    }
+
+    #[test]
+    fn opencode_base_model_strips_one_trailing_paren_suffix() {
+        assert_eq!(opencode_base_model("claude-3(high)"), "claude-3");
+        assert_eq!(opencode_base_model("m(a)(b)"), "m(a)");
+        assert_eq!(opencode_base_model("  plain  "), "plain");
+        assert_eq!(opencode_base_model("bare()"), "bare()");
+        assert!(is_opencode_messages_model("union-alpha (max)"));
+        assert!(!is_opencode_responses_model("union-alpha"));
     }
 }

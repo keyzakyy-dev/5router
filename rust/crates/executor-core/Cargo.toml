@@ -5,8 +5,10 @@ version.workspace = true
 
 [dependencies]
 serde_json = { workspace = true }
+opencode-fingerprint-core = { path = "../opencode-fingerprint-core" }
 regex = { workspace = true }
 provider-registry = { path = "../provider-registry" }
+model-helpers-core = { path = "../model-helpers-core" }
 schema-translator = { path = "../schema-translator" }
 utils-core = { path = "../utils-core" }
 claude-cloak-core = { path = "../claude-cloak-core" }

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Icon from "@/shared/components/Icon";
+
 import PropTypes from "prop-types";
 import { Button, Input, Modal } from "@/shared/components";
 import { cn } from "@/shared/utils/cn";
@@ -106,9 +108,7 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
                     : "text-text-muted hover:text-text-main"
                 )}
               >
-                <span className="material-symbols-outlined text-[15px] leading-none">
-                  {option.icon}
-                </span>
+                <Icon name={option.icon} className="text-[15px] leading-none" />
                 <span>{option.label}</span>
               </button>
             );

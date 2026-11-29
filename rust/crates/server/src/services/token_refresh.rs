@@ -460,6 +460,28 @@ async fn refresh_locked(
     force: bool,
     proxy: Option<&crate::usage::proxy::ProxyOptions>,
 ) -> (Value, bool) {
+    let (next, changed) = refresh_locked_oauth(state, provider, passed_in, force, proxy).await;
+    if crate::chat::accounts::resolve_provider_id(provider) != "github" {
+        return (next, changed);
+    }
+    // §2 of `checkAndRefreshToken` runs for every github call, after §1 and
+    // whether or not §1 refreshed anything: a Copilot connection has no
+    // refreshToken, so its OAuth lane is a no-op and only this mint can keep
+    // `api.githubcopilot.com` authenticated.
+    match refresh_copilot_token_locked(state, &next, proxy).await {
+        Some((with_copilot, copilot_changed)) => (with_copilot, changed || copilot_changed),
+        None => (next, changed),
+    }
+}
+
+/// §1 of `checkAndRefreshToken` — the OAuth access-token lane.
+async fn refresh_locked_oauth(
+    state: &Arc<AppState>,
+    provider: &str,
+    passed_in: &Value,
+    force: bool,
+    proxy: Option<&crate::usage::proxy::ProxyOptions>,
+) -> (Value, bool) {
     // Re-read under the lock: a waiter must see whatever a prior holder wrote,
     // not the snapshot it took before blocking.
     let latest = reload_connection(state, passed_in).unwrap_or_else(|| passed_in.clone());
@@ -533,6 +555,161 @@ async fn refresh_locked(
     }
 }
 
+/// `TOKEN_EXPIRY_BUFFER_MS` — a Copilot token this close to expiry is re-minted.
+const COPILOT_EXPIRY_BUFFER_MS: i64 = 5 * 60 * 1000;
+
+/// §2 of `checkAndRefreshToken`: mint a Copilot token when the connection has
+/// none, or one inside its refresh lead. Persists into
+/// `providerSpecificData.copilotToken` / `.copilotTokenExpiresAt`.
+///
+/// `None` means "nothing changed" — no Copilot token to mint, a mint that did
+/// not answer, or a connection the DB cannot re-read.
+async fn refresh_copilot_token_locked(
+    state: &Arc<AppState>,
+    creds: &Value,
+    proxy: Option<&crate::usage::proxy::ProxyOptions>,
+) -> Option<(Value, bool)> {
+    let psd = creds
+        .get("providerSpecificData")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let current = psd
+        .get("copilotToken")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty());
+    // `copilotTokenExpiresAt` is epoch **seconds** in every shape the source
+    // writes; a millisecond value is tolerated the way `needsRefresh` does.
+    let expires_at_ms = match psd.get("copilotTokenExpiresAt") {
+        Some(Value::Number(n)) => n.as_f64().map(|n| {
+            if n < 1e12 {
+                (n * 1000.0) as i64
+            } else {
+                n as i64
+            }
+        }),
+        Some(Value::String(s)) => chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|d| d.timestamp_millis()),
+        _ => None,
+    };
+    let now = now_ms_i64();
+    let stale =
+        current.is_none() || expires_at_ms.is_none_or(|at| at - now < COPILOT_EXPIRY_BUFFER_MS);
+    if !stale {
+        return None;
+    }
+    let access_token = creds
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())?;
+    let minted = refresh_copilot_token(state, access_token, proxy).await?;
+
+    let mut updated = psd.as_object().cloned().unwrap_or_default();
+    updated.insert("copilotToken".into(), minted["copilotToken"].clone());
+    updated.insert(
+        "copilotTokenExpiresAt".into(),
+        minted["copilotTokenExpiresAt"].clone(),
+    );
+    let provider_specific_data = Value::Object(updated);
+    // A psd-only patch: no `testStatus`, so `reset_health_state_on_activation`
+    // leaves the row alone, and the full merged psd keeps `js_spread` from
+    // dropping the connection's other provider-specific fields.
+    if let Some(id) = connection_id(creds) {
+        let _ = db_repos::connections::update_provider_connection(
+            &state.db,
+            id,
+            &json!({ "providerSpecificData": provider_specific_data }),
+            &db_repos::now_iso(),
+        );
+    }
+    let mut next = creds.clone();
+    if let Some(obj) = next.as_object_mut() {
+        obj.insert("copilotToken".into(), minted["copilotToken"].clone());
+        obj.insert(
+            "providerSpecificData".into(),
+            provider_specific_data.clone(),
+        );
+    }
+    Some((next, true))
+}
+
+/// `refreshCopilotToken(githubAccessToken)` — `GET copilot_internal/v2/token`
+/// trades the long-lived GitHub OAuth token for the short-lived Copilot one
+/// that `api.githubcopilot.com` accepts.
+///
+/// The source returns `null` on every failure (it only logs), so a failed mint
+/// never fails the caller's request; the connection keeps whatever token it
+/// had and the upstream decides.
+async fn refresh_copilot_token(
+    state: &Arc<AppState>,
+    github_access_token: &str,
+    proxy: Option<&crate::usage::proxy::ProxyOptions>,
+) -> Option<Value> {
+    let oauth = provider_registry::oauth_config("github")?;
+    let configured = oauth
+        .get("copilotTokenUrl")
+        .and_then(Value::as_str)?
+        .to_string();
+    #[cfg(any(test, feature = "test-hooks"))]
+    let url = crate::test_hooks::copilot_url().unwrap_or(configured);
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let url = configured;
+
+    // The identity headers come from `PROVIDERS.github.copilot`, the same table
+    // the embedding adapter reads, so the two hops never drift apart.
+    let copilot = provider_registry::provider_config("github")
+        .and_then(|c| c.get("copilot").cloned())
+        .unwrap_or(Value::Null);
+    let field = |k: &str, d: &str| {
+        copilot
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or(d)
+            .to_string()
+    };
+
+    let client = match proxy {
+        Some(proxy) => proxy
+            .client(&url)
+            .ok()?
+            .unwrap_or_else(|| state.http.clone()),
+        None => state.http.clone(),
+    };
+    let res = client
+        .get(&url)
+        .timeout(Duration::from_secs(30))
+        .header("Authorization", format!("token {github_access_token}"))
+        .header("User-Agent", field("userAgent", "GitHubCopilotChat/0.38.0"))
+        .header(
+            "Editor-Version",
+            format!("vscode/{}", field("vscodeVersion", "1.110.0")),
+        )
+        .header(
+            "Editor-Plugin-Version",
+            format!("copilot-chat/{}", field("chatVersion", "0.38.0")),
+        )
+        .header("Accept", "application/json")
+        .header("x-github-api-version", field("apiVersion", "2025-04-01"))
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let data: Value = res.json().await.ok()?;
+    let token = data.get("token").and_then(Value::as_str)?;
+    if token.is_empty() {
+        return None;
+    }
+    // `expires_at` is epoch seconds; a missing one leaves the stamp absent, so
+    // the next call re-mints rather than trusting an unknown lifetime.
+    let expires_at = data.get("expires_at").cloned().unwrap_or(Value::Null);
+    Some(json!({
+        "copilotToken": token,
+        "copilotTokenExpiresAt": expires_at,
+    }))
+}
+
 fn connection_id(credentials: &Value) -> Option<&str> {
     credentials
         .get("connectionId")
@@ -544,9 +721,16 @@ fn connection_id(credentials: &Value) -> Option<&str> {
 /// The stored row for this connection, when one is identified.
 fn reload_connection(state: &Arc<AppState>, credentials: &Value) -> Option<Value> {
     let id = connection_id(credentials)?;
-    db_repos::connections::get_provider_connection_by_id(&state.db, id)
+    let mut row = db_repos::connections::get_provider_connection_by_id(&state.db, id)
         .ok()
-        .flatten()
+        .flatten()?;
+    // The source's `checkAndRefreshToken` returns the credential object it was
+    // handed, which keys the id as `connectionId`; the stored row keys it `id`.
+    // Every caller downstream marks/clears account errors by `connectionId`.
+    if let Some(obj) = row.as_object_mut() {
+        obj.insert("connectionId".into(), Value::String(id.to_string()));
+    }
+    Some(row)
 }
 
 /// Whether the stored row was refreshed *after* the caller's snapshot.

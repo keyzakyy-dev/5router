@@ -63,7 +63,19 @@ async fn capture(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    wire.push(method.as_str(), uri.path(), &ct, &format!("{body}\n{ua}"));
+    // Every header lands in the body slot too, so a test can pin an arbitrary
+    // one without widening the tuple every existing assertion destructures.
+    let dump = headers
+        .iter()
+        .map(|(k, v)| format!("{k}: {}", v.to_str().unwrap_or("")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    wire.push(
+        method.as_str(),
+        uri.path(),
+        &ct,
+        &format!("{body}\n{ua}\n{dump}"),
+    );
     reply(uri.path(), &ua)
 }
 
@@ -127,6 +139,214 @@ async fn github_refresh_sends_the_generic_form_body() {
     // `includeClientSecret: !!cfg.clientSecret` — the registry github entry has
     // no secret, so none is sent.
     assert!(!body.contains("client_secret"), "body={body}");
+}
+
+// ---------------------------------------------------------------- copilot
+
+/// `copilot_url_override` is a process static, so the copilot tests must not
+/// run at the same time — each would redirect the others to its own mock.
+static COPILOT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// §2 of `checkAndRefreshToken`: the exchange trades the GitHub OAuth token for
+/// the short-lived Copilot one that `api.githubcopilot.com` accepts. A Copilot
+/// connection carries **no** `refreshToken`, so §1 is a no-op here — this is the
+/// only thing that keeps the row authenticated.
+#[tokio::test]
+async fn github_copilot_token_is_minted_and_returned() {
+    let _gate = COPILOT_TEST_LOCK.lock().await;
+    let (url, wire) = mock_server(|_, _| {
+        Json(json!({"token": "tid=COPILOT", "expires_at": 1_800_000_000})).into_response()
+    })
+    .await;
+
+    let state = Arc::new(server::test_support::state());
+    let _hook =
+        server::test_hooks::copilot_url_override(format!("{url}/copilot_internal/v2/token"));
+
+    let (next, changed) = server::services::token_refresh::ensure_fresh_credentials(
+        &state,
+        "github",
+        &json!({
+            "accessToken": "gho-oauth",
+            "providerSpecificData": {"label": "keep-me"},
+        }),
+        false,
+    )
+    .await;
+
+    assert!(changed, "a mint counts as a change");
+    assert_eq!(next["copilotToken"], "tid=COPILOT");
+    assert_eq!(next["providerSpecificData"]["copilotToken"], "tid=COPILOT");
+    assert_eq!(
+        next["providerSpecificData"]["copilotTokenExpiresAt"],
+        1_800_000_000
+    );
+    // The patch carries the **merged** psd, so unrelated fields survive
+    // `js_spread`'s shallow replace.
+    assert_eq!(next["providerSpecificData"]["label"], "keep-me");
+
+    assert_eq!(wire.len(), 1, "one GET, saw {:?}", wire.get(0));
+    let (method, path, _, body) = wire.get(0);
+    assert_eq!(method, "GET");
+    assert_eq!(path, "/copilot_internal/v2/token");
+    // `Authorization: token <gh>` — not `Bearer`, and the OAuth token, not the
+    // Copilot one. The identity headers come from `PROVIDERS.github.copilot`.
+    assert!(body.contains("vscode/1.110.0"), "editor-version in {body}");
+    assert!(
+        body.contains("copilot-chat/0.38.0"),
+        "editor-plugin-version in {body}"
+    );
+    assert!(
+        body.contains("GitHubCopilotChat/0.38.0"),
+        "user-agent in {body}"
+    );
+}
+
+/// A fresh Copilot token is reused: no second GET, no 401 churn.
+#[tokio::test]
+async fn github_copilot_token_is_not_reminted_while_fresh() {
+    let _gate = COPILOT_TEST_LOCK.lock().await;
+    let (url, wire) =
+        mock_server(|_, _| Json(json!({"error": "must not be called"})).into_response()).await;
+
+    let state = Arc::new(server::test_support::state());
+    let _hook =
+        server::test_hooks::copilot_url_override(format!("{url}/copilot_internal/v2/token"));
+
+    let far_future = server::services::token_refresh::test_now_ms() / 1000 + 3600;
+    let (_next, changed) = server::services::token_refresh::ensure_fresh_credentials(
+        &state,
+        "github",
+        &json!({
+            "accessToken": "gho-oauth",
+            "providerSpecificData": {"copilotToken": "tid=FRESH", "copilotTokenExpiresAt": far_future},
+        }),
+        false,
+    )
+    .await;
+
+    assert!(!changed);
+    assert_eq!(wire.len(), 0, "no mint for a token with an hour left");
+}
+
+/// Inside the five-minute buffer the token is re-minted.
+#[tokio::test]
+async fn github_copilot_token_is_reminted_inside_the_buffer() {
+    let _gate = COPILOT_TEST_LOCK.lock().await;
+    let (url, wire) = mock_server(|_, _| {
+        Json(json!({"token": "tid=NEW", "expires_at": 1_900_000_000})).into_response()
+    })
+    .await;
+
+    let state = Arc::new(server::test_support::state());
+    let _hook =
+        server::test_hooks::copilot_url_override(format!("{url}/copilot_internal/v2/token"));
+
+    let nearly_done = server::services::token_refresh::test_now_ms() / 1000 + 60;
+    let (next, _) = server::services::token_refresh::ensure_fresh_credentials(
+        &state,
+        "github",
+        &json!({
+            "accessToken": "gho-oauth",
+            "providerSpecificData": {"copilotToken": "tid=OLD", "copilotTokenExpiresAt": nearly_done},
+        }),
+        false,
+    )
+    .await;
+
+    assert_eq!(next["providerSpecificData"]["copilotToken"], "tid=NEW");
+    assert_eq!(wire.len(), 1);
+}
+
+/// A connection with no `accessToken` cannot mint and is left untouched.
+#[tokio::test]
+async fn github_copilot_mint_without_an_access_token_is_a_no_op() {
+    let _gate = COPILOT_TEST_LOCK.lock().await;
+    let (url, wire) = mock_server(|_, _| Json(json!({"token": "x"})).into_response()).await;
+
+    let state = Arc::new(server::test_support::state());
+    let _hook =
+        server::test_hooks::copilot_url_override(format!("{url}/copilot_internal/v2/token"));
+
+    let (next, changed) = server::services::token_refresh::ensure_fresh_credentials(
+        &state,
+        "github",
+        &json!({"providerSpecificData": {"copilotToken": ""}}),
+        false,
+    )
+    .await;
+
+    assert!(!changed);
+    assert!(next.get("copilotToken").is_none(), "{next}");
+    assert_eq!(wire.len(), 0);
+}
+
+/// A non-2xx mint never fails the caller and never rewrites the row.
+#[tokio::test]
+async fn github_copilot_mint_failure_keeps_the_old_token() {
+    let _gate = COPILOT_TEST_LOCK.lock().await;
+    let (url, wire) = mock_server(|_, _| {
+        (
+            axum::http::StatusCode::UNAUTHORIZED,
+            Json(json!({"message": "bad credentials"})),
+        )
+            .into_response()
+    })
+    .await;
+
+    let state = Arc::new(server::test_support::state());
+    let _hook =
+        server::test_hooks::copilot_url_override(format!("{url}/copilot_internal/v2/token"));
+
+    let (next, changed) = server::services::token_refresh::ensure_fresh_credentials(
+        &state,
+        "github",
+        &json!({
+            "accessToken": "gho-oauth",
+            "providerSpecificData": {"copilotToken": "tid=OLD"},
+        }),
+        false,
+    )
+    .await;
+
+    assert!(!changed);
+    assert_eq!(next["providerSpecificData"]["copilotToken"], "tid=OLD");
+    assert_eq!(wire.len(), 1);
+}
+
+/// The embedding adapter reads `copilotToken` first, then the psd copy, then
+/// the OAuth token — the same chain as the source's template literal.
+#[test]
+fn embedding_github_authorization_prefers_the_copilot_token() {
+    use server::routes::media_v1::test_embedding_headers;
+    let auth = |creds: &serde_json::Value| {
+        test_embedding_headers(true, "github", creds)
+            .into_iter()
+            .find(|(k, _)| k == "Authorization")
+            .map(|(_, v)| v)
+    };
+    assert_eq!(
+        auth(&json!({
+            "copilotToken": "tid=FLAT", "accessToken": "gho-oat",
+            "providerSpecificData": {"copilotToken": "tid=PSD"},
+        }))
+        .as_deref(),
+        Some("Bearer tid=FLAT")
+    );
+    assert_eq!(
+        auth(&json!({
+            "copilotToken": "", "accessToken": "gho-oat",
+            "providerSpecificData": {"copilotToken": "tid=PSD"},
+        }))
+        .as_deref(),
+        Some("Bearer tid=PSD"),
+        "an empty flat field falls through, it does not win"
+    );
+    assert_eq!(
+        auth(&json!({"accessToken": "gho-oat"})).as_deref(),
+        Some("Bearer gho-oat")
+    );
+    assert_eq!(auth(&json!({})), None, "no secret, no header");
 }
 
 // ------------------------------------------------------------------ kiro

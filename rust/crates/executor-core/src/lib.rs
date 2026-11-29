@@ -26,6 +26,7 @@
 use serde_json::Value;
 
 pub mod headers;
+pub mod opencode;
 pub mod transform;
 pub mod url;
 

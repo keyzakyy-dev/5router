@@ -1,4 +1,5 @@
 "use client";
+import Icon from "@/shared/components/Icon";
 
 const FEATURES = [
   { 
@@ -18,11 +19,11 @@ const FEATURES = [
     title: "Easy Setup", 
     desc: "Get up and running in minutes with npx command.", 
     colors: {
-      border: "hover:border-orange-500/50",
-      bg: "hover:bg-orange-500/5",
-      iconBg: "bg-orange-500/10",
-      iconText: "text-orange-500",
-      titleHover: "group-hover:text-orange-400"
+      border: "hover:border-teal-500/50",
+      bg: "hover:bg-teal-500/5",
+      iconBg: "bg-teal-500/10",
+      iconText: "text-teal-500",
+      titleHover: "group-hover:text-teal-400"
     }
   },
   { 
@@ -117,7 +118,7 @@ export default function Features() {
               className={`p-6 rounded-xl bg-[#23180f] border border-[#3a2f27] ${feature.colors.border} ${feature.colors.bg} transition-all duration-300 group`}
             >
               <div className={`w-10 h-10 rounded-lg ${feature.colors.iconBg} flex items-center justify-center mb-4 ${feature.colors.iconText} group-hover:scale-110 transition-transform duration-300`}>
-                <span className="material-symbols-outlined">{feature.icon}</span>
+                <Icon name={feature.icon} className="" />
               </div>
               <h3 className={`text-lg font-bold mb-2 ${feature.colors.titleHover} transition-colors`}>
                 {feature.title}

@@ -582,7 +582,7 @@ async fn poll_device(
 /// Decode a JWT payload without verifying it. The token arrives from the user's
 /// own clipboard; the claims are display metadata only (email, workspace, plan),
 /// never an authorization decision — the token itself is what authenticates.
-fn jwt_payload(token: &str) -> Option<Value> {
+pub(crate) fn jwt_payload(token: &str) -> Option<Value> {
     let mut parts = token.split('.');
     parts.next()?;
     let payload = parts.next()?;
@@ -693,68 +693,146 @@ async fn codex_import_token(State(state): State<Arc<AppState>>, body: Bytes) -> 
     )
 }
 
-/// `oauth/codex/bulk-import` — one access token per line.
+/// `oauth/codex/bulk-import` — mirror `src/app/api/oauth/codex/bulk-import/route.js`.
+/// Accepts an array, a single object, or `{ accounts: [...] }`. Each item must
+/// carry an `accessToken`; missing identity fields are backfilled from the JWT,
+/// and tokens are never echoed back in the response.
 async fn codex_bulk_import(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let tokens: Vec<String> = body
-        .get("tokens")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(Value::as_str)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .or_else(|| {
-            body.get("text").and_then(Value::as_str).map(|text| {
-                text.lines()
-                    .map(|l| l.trim().to_string())
-                    .filter(|l| !l.is_empty())
-                    .collect()
-            })
-        })
+
+    // Normalize to an array of account objects.
+    let accounts: Vec<Value> = if let Some(arr) = body.as_array() {
+        arr.clone()
+    } else if let Some(arr) = body.get("accounts").and_then(Value::as_array) {
+        arr.clone()
+    } else if body.is_object() {
+        vec![body]
+    } else {
+        Vec::new()
+    };
+
+    if accounts.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "No accounts provided");
+    }
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut success = 0usize;
+    let mut failed = 0usize;
+
+    for (i, raw) in accounts.iter().enumerate() {
+        match import_one_codex_account(&state, raw).await {
+            Ok(id) => {
+                success += 1;
+                results.push(json!({ "index": i, "ok": true, "id": id }));
+            }
+            Err(e) => {
+                failed += 1;
+                results.push(json!({ "index": i, "ok": false, "error": e }));
+            }
+        }
+    }
+
+    Json(json!({ "success": success, "failed": failed, "results": results })).into_response()
+}
+
+/// Import one codex account object; returns the new connection id or an error
+/// message. Mirrors the serial per-item logic in the source route.
+async fn import_one_codex_account(state: &Arc<AppState>, item: &Value) -> Result<String, String> {
+    let Some(obj) = item.as_object() else {
+        return Err("Item is not an object".to_string());
+    };
+
+    // Strip server-controlled fields.
+    let mut item = obj.clone();
+    for stat in ["id", "provider", "authType", "createdAt", "updatedAt"] {
+        item.shift_remove(stat);
+    }
+
+    if item
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        return Err("Missing accessToken".to_string());
+    }
+
+    // Backfill missing identity fields from JWT claims.
+    let mut psd = item
+        .get("providerSpecificData")
+        .and_then(Value::as_object)
+        .cloned()
         .unwrap_or_default();
-    if tokens.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "No tokens provided");
-    }
-    let mut imported = 0usize;
-    let mut errors: Vec<String> = Vec::new();
-    for token in &tokens {
-        let payload = jwt_payload(token).unwrap_or(json!({}));
-        let (email, account_id, plan) = codex_account_info(&payload);
-        let mut psd = Map::new();
-        psd.insert("authMethod".into(), json!("access_token"));
-        if let Some(id) = account_id {
-            psd.insert("chatgptAccountId".into(), json!(id));
+    let needs_email = item.get("email").is_none();
+    let needs_account_id = psd.get("chatgptAccountId").is_none();
+    let needs_plan_type = psd.get("chatgptPlanType").is_none();
+
+    if needs_email || needs_account_id || needs_plan_type {
+        let jwt = item
+            .get("idToken")
+            .or_else(|| item.get("accessToken"))
+            .and_then(Value::as_str)
+            .and_then(jwt_payload)
+            .unwrap_or_else(|| json!({}));
+        let (email, account_id, plan) = codex_account_info(&jwt);
+        if needs_email {
+            if let Some(e) = email {
+                item.insert("email".into(), json!(e));
+            }
         }
-        if let Some(plan) = plan {
-            psd.insert("chatgptPlanType".into(), json!(plan));
+        if needs_account_id {
+            if let Some(id) = account_id {
+                psd.insert("chatgptAccountId".into(), json!(id));
+            }
         }
-        let result = db_repos::connections::create_provider_connection(
-            &state.db,
-            &json!({
-                "provider": "codex",
-                "authType": "access_token",
-                "accessToken": token,
-                "email": email,
-                "providerSpecificData": Value::Object(psd.clone()),
-                "testStatus": "active",
-            }),
-            &db_repos::now_iso(),
-        );
-        match result {
-            Ok(_) => imported += 1,
-            Err(e) => errors.push(e.to_string()),
+        if needs_plan_type {
+            if let Some(p) = plan {
+                psd.insert("chatgptPlanType".into(), json!(p));
+            }
         }
     }
-    Json(json!({
-        "success": errors.is_empty(),
-        "imported": imported,
-        "total": tokens.len(),
-        "errors": errors,
-    }))
-    .into_response()
+    if !psd.is_empty() {
+        item.insert("providerSpecificData".into(), Value::Object(psd));
+    }
+
+    // Compute expiresAt from expiresIn if absent.
+    if item.get("expiresAt").is_none() {
+        if let Some(expires_in) = item.get("expiresIn").and_then(Value::as_i64) {
+            if expires_in > 0 {
+                let now_ms = crate::usage::now_ms_i64();
+                let ts = now_ms + expires_in * 1000;
+                let iso = chrono::DateTime::from_timestamp_millis(ts)
+                    .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+                    .unwrap_or_else(db_repos::now_iso);
+                item.insert("expiresAt".into(), json!(iso));
+            }
+        }
+    }
+
+    // Defaults aligned with OAuth-completed flow.
+    if item.get("testStatus").is_none() {
+        item.insert("testStatus".into(), json!("active"));
+    }
+    if item.get("isActive").is_none() {
+        item.insert("isActive".into(), json!(true));
+    }
+    if item.get("lastRefreshAt").is_none() {
+        item.insert("lastRefreshAt".into(), json!(db_repos::now_iso()));
+    }
+    item.insert("provider".into(), json!("codex"));
+    item.insert("authType".into(), json!("oauth"));
+
+    let created = db_repos::connections::create_provider_connection(
+        &state.db,
+        &Value::Object(item),
+        &db_repos::now_iso(),
+    )
+    .map_err(|e| e.to_string())?;
+    created
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "Failed to create connection".to_string())
 }
 
 async fn kiro_api_key(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
@@ -980,41 +1058,172 @@ async fn gitlab_pat(State(state): State<Arc<AppState>>, body: Bytes) -> Response
     }
 }
 
+/// `oauth/grok-cli/bulk-import` — mirror `src/app/api/oauth/grok-cli/bulk-import/route.js`.
+/// Accepts an array, a single object, or `{ accounts: [...] }`. Each item may use
+/// snake_case or camelCase; tokens are never echoed back in the response.
 async fn grok_bulk_import(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let tokens: Vec<String> = body
-        .get("tokens")
-        .and_then(Value::as_array)
-        .map(|l| {
-            l.iter()
-                .filter_map(Value::as_str)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    if tokens.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "No tokens provided");
+
+    let accounts: Vec<Value> = if let Some(arr) = body.as_array() {
+        arr.clone()
+    } else if let Some(arr) = body.get("accounts").and_then(Value::as_array) {
+        arr.clone()
+    } else if body.is_object() {
+        vec![body]
+    } else {
+        Vec::new()
+    };
+
+    if accounts.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "No accounts provided");
     }
-    let mut imported = 0usize;
-    for token in &tokens {
-        if db_repos::connections::create_provider_connection(
-            &state.db,
-            &json!({
-                "provider": "grok-cli",
-                "authType": "access_token",
-                "accessToken": token,
-                "providerSpecificData": { "authMethod": "access_token" },
-                "testStatus": "active",
-            }),
-            &db_repos::now_iso(),
-        )
-        .is_ok()
-        {
-            imported += 1;
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut success = 0usize;
+    let mut failed = 0usize;
+
+    for (i, raw) in accounts.iter().enumerate() {
+        let outcome = import_one_grok_cli_account(&state, raw).await;
+        match outcome {
+            Ok((id, email)) => {
+                success += 1;
+                results.push(json!({ "index": i, "ok": true, "id": id, "email": email }));
+            }
+            Err(e) => {
+                failed += 1;
+                results.push(json!({ "index": i, "ok": false, "error": e }));
+            }
         }
     }
-    Json(json!({ "success": true, "imported": imported, "total": tokens.len() })).into_response()
+
+    Json(json!({
+        "total": accounts.len(),
+        "success": success,
+        "failed": failed,
+        "results": results,
+    }))
+    .into_response()
+}
+
+async fn import_one_grok_cli_account(
+    state: &Arc<AppState>,
+    item: &Value,
+) -> Result<(String, Value), String> {
+    let Some(obj) = item.as_object() else {
+        return Err("Item is not an object".to_string());
+    };
+
+    let access_token = obj
+        .get("access_token")
+        .or_else(|| obj.get("accessToken"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "Missing access_token / accessToken".to_string())?;
+
+    let refresh_token = obj
+        .get("refresh_token")
+        .or_else(|| obj.get("refreshToken"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let id_token = obj
+        .get("id_token")
+        .or_else(|| obj.get("idToken"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let mut email = obj
+        .get("email")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if email.is_none() {
+        email = id_token
+            .as_deref()
+            .and_then(jwt_payload)
+            .and_then(|p| p.get("email").and_then(Value::as_str).map(str::to_string))
+            .or_else(|| {
+                jwt_payload(&access_token)
+                    .and_then(|p| p.get("email").and_then(Value::as_str).map(str::to_string))
+            });
+    }
+
+    let mut expires_at = obj
+        .get("expires_at")
+        .or_else(|| obj.get("expiresAt"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if expires_at.is_none() {
+        let expires_in = obj
+            .get("expires_in")
+            .or_else(|| obj.get("expiresIn"))
+            .and_then(Value::as_i64);
+        if let Some(expires_in) = expires_in {
+            if expires_in > 0 {
+                let ts = crate::usage::now_ms_i64() + expires_in * 1000;
+                expires_at = Some(
+                    chrono::DateTime::from_timestamp_millis(ts)
+                        .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+                        .unwrap_or_else(db_repos::now_iso),
+                );
+            }
+        }
+    }
+
+    let mut psd = Map::new();
+    psd.insert("authMethod".into(), json!("device_code"));
+    if let Some(idt) = &id_token {
+        psd.insert("idToken".into(), json!(idt));
+    }
+    if let Some(e) = &email {
+        psd.insert("email".into(), json!(e));
+    }
+    if let Some(psd_incoming) = obj.get("providerSpecificData").and_then(Value::as_object) {
+        for (k, v) in psd_incoming {
+            psd.insert(k.clone(), v.clone());
+        }
+    }
+
+    let mut payload = Map::new();
+    payload.insert("provider".into(), json!("grok-cli"));
+    payload.insert("authType".into(), json!("oauth"));
+    payload.insert("accessToken".into(), json!(access_token));
+    if let Some(r) = &refresh_token {
+        payload.insert("refreshToken".into(), json!(r));
+    }
+    if let Some(ea) = &expires_at {
+        payload.insert("expiresAt".into(), json!(ea));
+    }
+    if let Some(e) = &email {
+        payload.insert("email".into(), json!(e));
+    }
+    if let Some(display) = obj
+        .get("displayName")
+        .or_else(|| obj.get("name"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        payload.insert("displayName".into(), json!(display));
+    }
+    payload.insert("providerSpecificData".into(), Value::Object(psd));
+    payload.insert("testStatus".into(), json!("active"));
+
+    let created = db_repos::connections::create_provider_connection(
+        &state.db,
+        &Value::Object(payload),
+        &db_repos::now_iso(),
+    )
+    .map_err(|e| e.to_string())?;
+    let id = created
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "Failed to create connection".to_string())?;
+    Ok((id, email.map(Value::String).unwrap_or(Value::Null)))
 }
 
 async fn iflow_cookie(State(state): State<Arc<AppState>>, body: Bytes) -> Response {

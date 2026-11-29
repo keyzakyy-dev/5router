@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Icon from "@/shared/components/Icon";
+
 import { formatResetTime, getRemainingPercentage } from "./utils";
 
 const PAGE_SIZE = 10;
@@ -190,7 +192,7 @@ export default function QuotaTable({
                 aria-label={`Open usage details for ${quota.name}`}
               >
                 {resetDisplay}
-                <span className="material-symbols-outlined text-[12px]">open_in_new</span>
+                <Icon name="open_in_new" className="text-[12px]" />
               </a>
             ) : (
               resetDisplay
@@ -285,9 +287,7 @@ export default function QuotaTable({
                   title="Hide this quota row"
                   aria-label={`Hide quota ${quota.name}`}
                 >
-                  <span className="material-symbols-outlined text-[15px]">
-                    visibility_off
-                  </span>
+                  <Icon name="visibility_off" className="text-[15px]" />
                 </button>
               )}
             </div>

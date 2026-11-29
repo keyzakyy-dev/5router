@@ -45,9 +45,12 @@ pub struct VideoRequest {
     pub model: Option<String>,
     pub size: Option<String>,
     pub duration: Option<f64>,
+    /// The same value as JS stringifies it, for `buildMediaPrompt`'s `if
+    /// (duration)` truthiness — a numeric `0` is falsy there but `"0"` is not.
+    pub duration_hint: Option<String>,
     pub resolution: Option<String>,
-    /// `image`/`image_url` plus `images`/`image_urls`, each kept only when it is
-    /// a non-empty string.
+    /// `image ?? image_url` (a string), plus the `images`/`image_urls` arrays,
+    /// each entry kept only when it is a non-empty string (`Array.isArray`).
     pub images: Vec<String>,
 }
 
@@ -56,38 +59,57 @@ pub fn parse_request(
     provider: &str,
     raw_body: &[u8],
 ) -> Result<VideoRequest, (StatusCode, String)> {
-    let body: Value = serde_json::from_slice(raw_body).map_err(|_| {
+    // `JSON.parse(String(rawBody || "{}"))` — an empty body is `{}`, so it
+    // fails on the missing prompt, not on the parse.
+    let raw: &[u8] = if raw_body.is_empty() { b"{}" } else { raw_body };
+    let body: Value = serde_json::from_slice(raw).map_err(|_| {
         (
             StatusCode::BAD_REQUEST,
             format!("[{provider}] invalid video request body"),
         )
     })?;
-    let Some(prompt) = body.get("prompt").and_then(Value::as_str) else {
+    // `if (!parsed.prompt)` — a falsy prompt (missing, null, "") is a 400.
+    let prompt = body.get("prompt").and_then(Value::as_str).unwrap_or("");
+    if prompt.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             format!("[{provider}] video request requires a prompt"),
         ));
-    };
+    }
 
+    // `[].concat(parsed.image ?? parsed.image_url ?? [])` — the lead may be a
+    // string, and `Array.isArray` guards `images`/`image_urls` (a string there
+    // is dropped, not wrapped).
     let mut images: Vec<String> = Vec::new();
-    for key in ["image", "image_url"] {
-        if let Some(value) = body.get(key).and_then(Value::as_str) {
-            if !value.is_empty() {
-                images.push(value.to_string());
-            }
+    let lead = body
+        .get("image")
+        .filter(|v| !v.is_null())
+        .or_else(|| body.get("image_url"));
+    if let Some(Value::String(text)) = lead {
+        if !text.is_empty() {
+            images.push(text.clone());
         }
     }
-    for key in ["images", "image_urls"] {
-        if let Some(list) = body.get(key).and_then(Value::as_array) {
-            for value in list {
-                if let Some(text) = value.as_str() {
-                    if !text.is_empty() {
-                        images.push(text.to_string());
-                    }
-                }
-            }
+    for value in [body.get("images"), body.get("image_urls")]
+        .into_iter()
+        .flatten()
+    {
+        if let Value::Array(list) = value {
+            images.extend(
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string),
+            );
         }
     }
+
+    // `parsed.seconds ?? parsed.duration` — nullish, so an explicit
+    // `"seconds": null` still falls through to `duration`.
+    let seconds = body
+        .get("seconds")
+        .filter(|v| !v.is_null())
+        .or_else(|| body.get("duration"));
 
     Ok(VideoRequest {
         prompt: prompt.to_string(),
@@ -96,16 +118,19 @@ pub fn parse_request(
             .and_then(Value::as_str)
             .map(str::to_string),
         size: body.get("size").and_then(Value::as_str).map(str::to_string),
-        duration: body
-            .get("seconds")
-            .or_else(|| body.get("duration"))
-            .and_then(|v| {
-                v.as_f64().or_else(|| {
-                    v.as_str()
-                        .and_then(|s| s.trim().parse::<f64>().ok())
-                        .filter(|n| n.is_finite())
-                })
-            }),
+        duration: seconds.and_then(|v| {
+            v.as_f64().or_else(|| {
+                v.as_str()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|n| n.is_finite())
+            })
+        }),
+        // `if (duration)` — the raw value's truthiness, not the number's.
+        duration_hint: seconds.and_then(|v| match v {
+            Value::String(text) if !text.is_empty() => Some(text.clone()),
+            Value::Number(n) if n.as_f64().is_some_and(|f| f != 0.0) => Some(n.to_string()),
+            _ => None,
+        }),
         resolution: body
             .get("resolution")
             .and_then(Value::as_str)
@@ -115,16 +140,32 @@ pub fn parse_request(
 }
 
 /// The `video.generation` reply the source builds, as a data URL.
-pub fn generation_response(provider: &str, media: &(String, String), now_ms: i64) -> Response {
-    let (b64, mime) = media;
-    let mime = if mime.is_empty() { "video/mp4" } else { mime };
+///
+/// `model: parsed.model || provider` and the conditional `width`/`height` come
+/// from `videoCore.js:78-80` — the executor reports them for the lanes that
+/// know the rendered size.
+pub fn generation_response(
+    provider: &str,
+    model: Option<&str>,
+    media: &(String, String, Option<u64>, Option<u64>),
+    now_ms: i64,
+) -> Response {
+    let (b64, mime, width, height) = media;
+    let mut video = json!({ "url": format!("data:{};base64,{b64}", if mime.is_empty() { "video/mp4" } else { mime }) });
+    // `media.width ? {width} : {}` — truthy only, so a 0 is dropped.
+    if let Some(width) = width.filter(|w| *w != 0) {
+        video["width"] = json!(width);
+    }
+    if let Some(height) = height.filter(|h| *h != 0) {
+        video["height"] = json!(height);
+    }
     let body = json!({
         "id": format!("video-{provider}-{now_ms}"),
         "object": "video.generation",
         "created": now_ms / 1000,
-        "model": provider,
+        "model": model.filter(|m| !m.is_empty()).unwrap_or(provider),
         "status": "completed",
-        "video": { "url": format!("data:{mime};base64,{b64}") },
+        "video": video,
     });
     Response::builder()
         .status(StatusCode::OK)
@@ -169,7 +210,7 @@ pub async fn generate(
     provider: &str,
     request: &VideoRequest,
     creds: &Value,
-) -> Result<Vec<(String, String)>, LaneError> {
+) -> Result<Vec<(String, String, Option<u64>, Option<u64>)>, LaneError> {
     // `veoaifree-web` is noAuth: it takes no credentials at all, only the shared
     // client.
     let client = state.http.clone();
@@ -203,7 +244,7 @@ pub async fn generate(
                     prompt: &request.prompt,
                     kind: "video",
                     size: request.size.as_deref(),
-                    duration: request.duration.map(|d| d.to_string()).as_deref(),
+                    duration: request.duration_hint.as_deref(),
                     count: 1,
                     images: &request.images,
                 },
@@ -215,7 +256,7 @@ pub async fn generate(
             })?;
             Ok(generated
                 .into_iter()
-                .map(|item| (item.b64, item.mime))
+                .map(|item| (item.b64, item.mime, item.width, item.height))
                 .collect())
         }
         // Video quota is ~1/day even on paid tiers; the source never loops.
@@ -228,6 +269,12 @@ pub async fn generate(
             1,
         )
         .await
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|(b64, mime)| (b64, mime, None, None))
+                .collect()
+        })
         .map_err(LaneError::upstream),
         "uc-web" => crate::routes::chat::uc_web::generate_media(
             state,
@@ -243,16 +290,26 @@ pub async fn generate(
             },
         )
         .await
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|(b64, mime)| (b64, mime, None, None))
+                .collect()
+        })
         .map_err(|(status, message)| LaneError { status, message }),
-        "veoaifree-web" => {
-            crate::routes::chat::veoaifree_web::generate_media(
-                &client,
-                &request.prompt,
-                "video",
-                request.size.as_deref(),
-            )
-            .await
-        }
+        "veoaifree-web" => crate::routes::chat::veoaifree_web::generate_media(
+            &client,
+            &request.prompt,
+            "video",
+            request.size.as_deref(),
+        )
+        .await
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|(b64, mime)| (b64, mime, None, None))
+                .collect()
+        }),
         _ => Err(LaneError::client(format!(
             "[{provider}] has no executor video support"
         ))),
@@ -272,7 +329,12 @@ pub async fn execute(
         Ok(mut media) if !media.is_empty() => {
             let item = media.remove(0);
             let now_ms = chrono::Utc::now().timestamp_millis();
-            Ok(generation_response(provider, &item, now_ms))
+            Ok(generation_response(
+                provider,
+                request.model.as_deref(),
+                &item,
+                now_ms,
+            ))
         }
         Ok(_) => Err((
             StatusCode::BAD_GATEWAY,
@@ -306,6 +368,19 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_body_fails_on_the_prompt_not_the_parse() {
+        let error = parse_request("muse-web", b"").unwrap_err();
+        assert_eq!(error.1, "[muse-web] video request requires a prompt");
+    }
+
+    #[test]
+    fn a_string_images_field_is_dropped() {
+        // `Array.isArray(parsed.images) ? … : []` — a string is not wrapped.
+        let parsed = request(json!({"prompt": "p", "images": "a", "image_urls": ["b"]})).unwrap();
+        assert_eq!(parsed.images, ["b"]);
+    }
+
+    #[test]
     fn a_prompt_is_required_and_so_is_valid_json() {
         let error = parse_request("muse-web", b"{not json").unwrap_err();
         assert_eq!(error.0, StatusCode::BAD_REQUEST);
@@ -317,6 +392,7 @@ mod tests {
 
     #[test]
     fn every_image_spelling_is_collected_in_source_order() {
+        // `image ?? image_url` — only the first non-nullish one counts.
         let parsed = request(json!({
             "prompt": "p",
             "image": "a",
@@ -325,7 +401,20 @@ mod tests {
             "image_urls": ["d"],
         }))
         .unwrap();
-        assert_eq!(parsed.images, ["a", "b", "c", "d"]);
+        assert_eq!(parsed.images, ["a", "c", "d"]);
+
+        // No `image`, so `image_url` is the lead.
+        let parsed = request(json!({"prompt": "p", "image_url": "b"})).unwrap();
+        assert_eq!(parsed.images, ["b"]);
+
+        // An empty-string `image` is non-nullish: it suppresses `image_url`.
+        let parsed = request(json!({"prompt": "p", "image": "", "image_url": "b"})).unwrap();
+        assert!(parsed.images.is_empty());
+
+        // A whitespace prompt is truthy in JS, so it is not a 400.
+        assert!(request(json!({"prompt": " "})).is_ok());
+        // An empty prompt is falsy.
+        assert!(request(json!({"prompt": ""})).is_err());
     }
 
     #[test]
@@ -343,11 +432,23 @@ mod tests {
             Some(6.0)
         );
         assert_eq!(request(json!({"prompt": "p"})).unwrap().duration, None);
+        // `seconds: null` is nullish, so `duration` is used.
+        assert_eq!(
+            request(json!({"prompt": "p", "seconds": null, "duration": 4}))
+                .unwrap()
+                .duration,
+            Some(4.0)
+        );
     }
 
     #[test]
     fn the_reply_is_a_completed_generation_with_a_data_url() {
-        let response = generation_response("muse-web", &("AAA".into(), "video/webm".into()), 1_000);
+        let response = generation_response(
+            "muse-web",
+            None,
+            &("AAA".into(), "video/webm".into(), None, None),
+            1_000,
+        );
         // The body is built eagerly, so a status check is enough to prove the
         // shape; the envelope itself is covered by the route wire test.
         assert_eq!(response.status(), StatusCode::OK);
@@ -355,5 +456,39 @@ mod tests {
             response.headers().get(header::CONTENT_TYPE).unwrap(),
             "application/json"
         );
+    }
+
+    #[tokio::test]
+    async fn a_reported_model_and_size_ride_along_in_the_envelope() {
+        let response = generation_response(
+            "muse-web",
+            Some("muse-video"),
+            &("AAA".into(), "video/webm".into(), Some(640), Some(480)),
+            1_000,
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["model"], "muse-video");
+        assert_eq!(body["video"]["width"], 640);
+        assert_eq!(body["video"]["height"], 480);
+        assert_eq!(body["video"]["url"], "data:video/webm;base64,AAA");
+    }
+
+    #[tokio::test]
+    async fn no_model_falls_back_to_the_provider() {
+        let response = generation_response(
+            "muse-web",
+            Some(""),
+            &("AAA".into(), "video/webm".into(), None, None),
+            1_000,
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["model"], "muse-web");
+        assert!(body["video"].get("width").is_none());
     }
 }

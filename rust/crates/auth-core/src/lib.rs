@@ -46,8 +46,14 @@ pub use jwt::{
 pub use limiter::{LockState, LoginLimiter};
 pub use peer::{is_loopback_hostname, PeerIdentity, PeerToken};
 
-/// `CLI_TOKEN_HEADER`.
+/// `CLI_TOKEN_HEADER` (`dashboardGuard.js:7`, `cli/src/cli/api/client.js:16`).
+///
+/// The rebrand renamed the Rust constant but the CLI launcher still sends the
+/// original `x-9r-cli-token`; both spellings are accepted so an existing CLI
+/// install keeps authenticating (`LEGACY_CLI_TOKEN_HEADER`).
 pub const CLI_TOKEN_HEADER: &str = "x-5r-cli-token";
+/// The pre-rebrand header the shipped CLI still sends.
+pub const LEGACY_CLI_TOKEN_HEADER: &str = "x-9r-cli-token";
 /// `CLI_TOKEN_SALT`.
 pub const CLI_TOKEN_SALT: &str = "9r-cli-auth";
 
@@ -313,8 +319,13 @@ pub fn decide(input: &GuardInput<'_>, api_key_valid: &dyn Fn(&str) -> bool) -> D
     let headers = input.headers;
     let is_local = is_local_request(headers, input.peer_ip, input.peer_token);
 
+    // Either spelling proves the caller is the local CLI; the salt (and so the
+    // token value) is identical, only the header name was rebranded.
+    let cli_header = headers
+        .get(CLI_TOKEN_HEADER)
+        .or_else(|| headers.get(LEGACY_CLI_TOKEN_HEADER));
     let cli_ok = matches!(
-        (input.cli_token, headers.get(CLI_TOKEN_HEADER)),
+        (input.cli_token, cli_header),
         (Some(expected), Some(got)) if !expected.is_empty() && got == expected
     );
 
@@ -465,6 +476,41 @@ mod tests {
 
     fn no_key(_: &str) -> bool {
         false
+    }
+
+    /// The shipped CLI still sends `x-9r-cli-token` (`cli/src/cli/api/client.js:16`);
+    /// accepting only the rebranded spelling locked every CLI request out.
+    #[test]
+    fn cli_token_header_accepts_both_spellings() {
+        let settings = GuardSettings::default();
+        let empty = HashMap::new();
+        let check = |pairs: &[(&str, &str)]| {
+            let h = headers(pairs);
+            decide(
+                &GuardInput {
+                    pathname: "/api/settings/database",
+                    headers: &h,
+                    cookies: &empty,
+                    peer_ip: "127.0.0.1",
+                    peer_token: None,
+                    cli_token: Some("machine-token"),
+                    settings: Some(&settings),
+                    jwt_key: None,
+                },
+                &no_key,
+            )
+        };
+        assert_eq!(
+            check(&[(CLI_TOKEN_HEADER, "machine-token")]),
+            Decision::Next
+        );
+        // The pre-rebrand header the CLI actually sends.
+        assert_eq!(
+            check(&[(LEGACY_CLI_TOKEN_HEADER, "machine-token")]),
+            Decision::Next
+        );
+        // A wrong token is still refused on either spelling.
+        assert_ne!(check(&[(LEGACY_CLI_TOKEN_HEADER, "nope")]), Decision::Next);
     }
 
     #[test]

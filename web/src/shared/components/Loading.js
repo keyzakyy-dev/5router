@@ -2,6 +2,8 @@
 
 import { cn } from "@/shared/utils/cn";
 
+import Icon from "@/shared/components/Icon";
+
 // Spinner loading
 export function Spinner({ size = "md", className }) {
   const sizes = {
@@ -12,15 +14,11 @@ export function Spinner({ size = "md", className }) {
   };
 
   return (
-    <span
-      className={cn(
-        "material-symbols-outlined animate-spin text-brand-500",
+    <Icon name="progress_activity" className={cn(
+        "animate-spin text-brand-500",
         sizes[size],
         className
-      )}
-    >
-      progress_activity
-    </span>
+      )} />
   );
 }
 

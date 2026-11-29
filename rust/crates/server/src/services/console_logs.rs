@@ -38,10 +38,12 @@ pub const MAX_BATCH_LINES: usize = 50;
 pub const FLUSH_INTERVAL_MS: u64 = 100;
 
 /// What a subscriber is told happened.
+///
+/// `consoleLogBuffer.js` registers a `line` listener but never emits it — every
+/// flush goes out as `lines` (`:33`), which is why the enum has no `Line`
+/// variant: emitting one made the panel append each single log twice.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConsoleEvent {
-    /// `emitter.emit("line", line)` — one line, already batched.
-    Line(String),
     /// `emitter.emit("lines", lines)` — a batch.
     Lines(Vec<String>),
     /// `emitter.emit("clear")`.
@@ -72,7 +74,7 @@ pub fn strip_ansi(text: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == '\u{1b}' && bytes.get(i + 1) == Some(&'[') {
             let mut j = i + 2;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
+            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == ';') {
                 j += 1;
             }
             if bytes.get(j) == Some(&'m') {
@@ -131,6 +133,10 @@ impl ConsoleLogBuffer {
     }
 
     /// `flushPendingLines()` — emit the batch, if any.
+    ///
+    /// Emits `lines` only (matching `consoleLogBuffer.js:33`). Emitting both
+    /// `line` and `lines` for a 1-line batch caused `ConsoleLogClient.js` (which
+    /// listens to both event types) to append every single log twice.
     pub fn flush(&self) {
         let lines = {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -139,11 +145,6 @@ impl ConsoleLogBuffer {
             }
             std::mem::take(&mut *pending)
         };
-        // One-line batches also emit `line`, matching the source's shape where
-        // both events exist and the panel listens to both.
-        if lines.len() == 1 {
-            self.emit(ConsoleEvent::Line(lines[0].clone()));
-        }
         self.emit(ConsoleEvent::Lines(lines));
     }
 
@@ -200,6 +201,10 @@ mod tests {
         assert_eq!(strip_ansi("plain"), "plain");
         // A bare escape without the `m` terminator survives, as the regex does.
         assert_eq!(strip_ansi("a\u{1b}[1b"), "a\u{1b}[1b");
+        // `[0-9;]*` covers multi-attribute codes; a digit-only scan leaked them
+        // into the panel (`\x1b[1;32m`, 256-colour `\x1b[38;5;196m`).
+        assert_eq!(strip_ansi("\u{1b}[1;32mbold\u{1b}[0m"), "bold");
+        assert_eq!(strip_ansi("\u{1b}[38;5;196mred\u{1b}[0m"), "red");
     }
 
     #[test]
@@ -232,16 +237,18 @@ mod tests {
     }
 
     #[test]
-    fn a_single_subscriber_sees_line_then_batch() {
+    fn a_single_line_flushes_as_one_batch_event_only() {
+        // `consoleLogBuffer.js:33` emits `lines` and nothing else; a second
+        // event of any kind made the panel render the same log twice.
         let buf = ConsoleLogBuffer::default();
         let mut rx = buf.subscribe();
         buf.push("first".into());
         buf.flush();
-        assert_eq!(rx.try_recv().unwrap(), ConsoleEvent::Line("first".into()));
         assert_eq!(
             rx.try_recv().unwrap(),
             ConsoleEvent::Lines(vec!["first".into()])
         );
+        assert!(rx.try_recv().is_err(), "exactly one event per flush");
     }
 
     #[test]

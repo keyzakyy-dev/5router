@@ -270,6 +270,13 @@ pub fn translate_request(
         if let Some(translated) = apply_request_pair(ctx, env, &result) {
             result = translated;
         }
+    } else if ctx.source_format == OPENAI {
+        // An OpenAI→OpenAI body passes through untouched, so an absent client
+        // `stream` key would leave the upstream answering JSON while the
+        // router's own default (`body.stream !== false`) streams and reads it
+        // as SSE. Every other pair gets `ctx.stream` injected by its
+        // translator; the identity case must do it here.
+        result["stream"] = json!(ctx.stream);
     }
 
     // Kiro maps thinking intent through its own translator; GenerateAssistant-
@@ -964,4 +971,27 @@ fn gemini_body_to_openai_completion(body: &Value, now_ms: i64) -> Value {
         result["usage"] = mapped;
     }
     result
+}
+
+#[cfg(test)]
+mod identity_stream_tests {
+    use super::*;
+
+    #[test]
+    fn openai_identity_body_gets_the_router_stream_flag() {
+        for (stream, expected) in [(true, json!(true)), (false, json!(false))] {
+            let ctx = RequestContext {
+                source_format: OPENAI,
+                target_format: OPENAI,
+                model: &json!("m"),
+                stream,
+                credentials: None,
+                provider: None,
+                strip_list: &[],
+            };
+            let mut env = DispatchEnv::default();
+            let out = translate_request(&ctx, &mut env, json!({"model": "m"}));
+            assert_eq!(out.body["stream"], expected);
+        }
+    }
 }

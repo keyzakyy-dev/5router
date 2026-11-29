@@ -2,6 +2,8 @@
 
 import { cn } from "@/shared/utils/cn";
 
+import Icon from "@/shared/components/Icon";
+
 export default function Select({
   label,
   options = [],
@@ -50,12 +52,12 @@ export default function Select({
           ))}
         </select>
         <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-text-muted">
-          <span className="material-symbols-outlined text-[20px]">expand_more</span>
+          <Icon name="expand_more" className="text-[20px]" />
         </div>
       </div>
       {error && (
         <p className="text-xs text-red-500 flex items-center gap-1">
-          <span className="material-symbols-outlined text-[14px]">error</span>
+          <Icon name="error" className="text-[14px]" />
           {error}
         </p>
       )}

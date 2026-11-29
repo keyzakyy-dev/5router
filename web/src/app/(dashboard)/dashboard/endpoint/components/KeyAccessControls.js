@@ -5,6 +5,8 @@
 // combos/models, shown as removable badges. Entries are picked with the same
 // shared ModelSelectModal the combo editor uses (combos first, then models).
 import { useState } from "react";
+import Icon from "@/shared/components/Icon";
+
 import PropTypes from "prop-types";
 import { Toggle, ModelSelectModal } from "@/shared/components";
 
@@ -44,7 +46,7 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict 
       {access.restricted && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {access.allow.length === 0 && (
-            <span className="text-xs text-orange-500">No combos or models allowed — this key can call nothing.</span>
+            <span className="text-xs text-blue-500">No combos or models allowed — this key can call nothing.</span>
           )}
           {access.allow.map((entry) => (
             <span key={entry} className="flex items-center gap-1 rounded-xl border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-xs text-text-main">
@@ -55,7 +57,7 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict 
                 title={`Remove ${entry}`}
                 aria-label={`Remove ${entry}`}
               >
-                <span className="material-symbols-outlined leading-none" style={{ fontSize: "12px" }}>close</span>
+                <Icon name="close" className="leading-none"  size="12px" />
               </button>
             </span>
           ))}
@@ -63,7 +65,7 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict 
             onClick={openPicker}
             className="flex items-center gap-0.5 rounded-xl border border-dashed border-black/10 px-2 py-0.5 text-xs font-medium text-primary hover:border-primary/50 dark:border-white/10"
           >
-            <span className="material-symbols-outlined leading-none" style={{ fontSize: "14px" }}>add</span>
+            <Icon name="add" className="leading-none"  size="14px" />
             Add combo or model
           </button>
         </div>

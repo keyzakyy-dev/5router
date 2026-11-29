@@ -4,7 +4,6 @@ import { StrictMode, Component, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 
-import "material-symbols/outlined.css";
 import "@/app/globals.css";
 // next/font/google generated this variable on the reference document; the SPA carries
 // the same rule and font-face list so `--font-inter` resolves identically.

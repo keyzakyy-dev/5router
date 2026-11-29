@@ -42,6 +42,9 @@ pub struct AllRateLimited {
     pub retry_after: String,
     pub retry_after_human: String,
     pub last_error: Option<String>,
+    /// The locked connection's `errorCode` — the media handlers answer it when
+    /// the caller has not already failed once (`lastStatus`).
+    pub last_error_code: Option<u16>,
 }
 
 /// Either a usable credential or the "all locked" verdict.
@@ -159,6 +162,20 @@ pub fn get_provider_credentials(
     exclude: &[String],
     model: Option<&str>,
     requested_model: Option<&str>,
+) -> Result<Option<Selection>, String> {
+    get_provider_credentials_pinned(state, provider, exclude, model, requested_model, None)
+}
+
+/// The same selection with `x-connection-id` pinning: when the preferred
+/// connection is among the available rows the strategy is skipped entirely
+/// (no `lastUsedAt`/`consecutiveUseCount` write), as `auth.js` does.
+pub fn get_provider_credentials_pinned(
+    state: &AppState,
+    provider: &str,
+    exclude: &[String],
+    model: Option<&str>,
+    requested_model: Option<&str>,
+    preferred: Option<&str>,
 ) -> Result<Option<Selection>, String> {
     let provider_id = resolve_provider_id(provider);
 
@@ -309,6 +326,12 @@ pub fn get_provider_credentials(
                         .and_then(|c| c.get("lastError"))
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    // `Number(credentials.lastErrorCode)` — 0 is as falsy as null.
+                    last_error_code: locked
+                        .and_then(|c| c.get("errorCode"))
+                        .and_then(Value::as_u64)
+                        .filter(|n| *n > 0)
+                        .and_then(|n| u16::try_from(n).ok()),
                 }))
             }
             None => None,
@@ -327,7 +350,18 @@ pub fn get_provider_credentials(
         .or_else(|| settings.get("fallbackStrategy").and_then(Value::as_str))
         .unwrap_or("fill-first");
 
-    let chosen: Value = if strategy == "round-robin" {
+    // Pin after the available filter, before the strategy branch; a pin that is
+    // not available falls through to the configured strategy.
+    let pinned: Option<&Value> = preferred.and_then(|id| {
+        available
+            .iter()
+            .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
+            .copied()
+    });
+
+    let chosen: Value = if let Some(pinned) = pinned {
+        pinned.clone()
+    } else if strategy == "round-robin" {
         let sticky_limit = provider_override
             .get("stickyRoundRobinLimit")
             .or_else(|| settings.get("stickyRoundRobinLimit"))
@@ -365,35 +399,9 @@ pub fn get_provider_credentials(
         available[0].clone()
     };
 
-    // The shape the executors read, built from the connection row.
-    let psd = chosen
-        .get("providerSpecificData")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let proxy = resolve_connection_proxy_config(state, &psd);
-    let mut merged_psd = psd.as_object().cloned().unwrap_or_default();
-    for (k, v) in proxy.as_object().cloned().unwrap_or_default() {
-        merged_psd.insert(k, v);
-    }
-    let connection_id = chosen.get("id").cloned().unwrap_or(Value::Null);
-
-    Ok(Some(Selection::Credentials(json!({
-        "authType": chosen.get("authType").cloned().unwrap_or(Value::Null),
-        "apiKey": chosen.get("apiKey").cloned().unwrap_or(Value::Null),
-        "accessToken": chosen.get("accessToken").cloned().unwrap_or(Value::Null),
-        "refreshToken": chosen.get("refreshToken").cloned().unwrap_or(Value::Null),
-        "idToken": chosen.get("idToken").cloned().unwrap_or(Value::Null),
-        "expiresAt": chosen.get("expiresAt").cloned().unwrap_or(Value::Null),
-        "expiresIn": chosen.get("expiresIn").cloned().unwrap_or(Value::Null),
-        "lastRefreshAt": chosen.get("lastRefreshAt").cloned().unwrap_or(Value::Null),
-        "projectId": chosen.get("projectId").cloned().unwrap_or(Value::Null),
-        "connectionName": connection_display_name(&chosen),
-        "copilotToken": chosen.pointer("/providerSpecificData/copilotToken").cloned().unwrap_or(Value::Null),
-        "providerSpecificData": Value::Object(merged_psd),
-        "connectionId": connection_id,
-        "testStatus": chosen.get("testStatus").cloned().unwrap_or(Value::Null),
-        "lastError": chosen.get("lastError").cloned().unwrap_or(Value::Null),
-    }))))
+    Ok(Some(Selection::Credentials(credentials_for_connection(
+        state, &chosen,
+    ))))
 }
 
 fn connection_display_name(conn: &Value) -> Value {
@@ -682,11 +690,49 @@ pub fn connection_for(db: &Database, connection_id: &str) -> Option<Value> {
         .flatten()
 }
 
+/// Clear an account's error breaker by id — the media lanes' `onRequestSuccess`,
+/// which only has the id in hand and does not want the caller to re-read the row.
+pub fn clear_breaker(state: &AppState, connection_id: &str, model: &str) {
+    let conn = connection_for(&state.db, connection_id).unwrap_or(Value::Null);
+    let _ = clear_account_error(state, Some(connection_id), &conn, Some(model));
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+pub fn credentials_for_connection(state: &AppState, chosen: &Value) -> Value {
+    let psd = chosen
+        .get("providerSpecificData")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let proxy = resolve_connection_proxy_config(state, &psd);
+    let mut merged_psd = psd.as_object().cloned().unwrap_or_default();
+    for (k, v) in proxy.as_object().cloned().unwrap_or_default() {
+        merged_psd.insert(k, v);
+    }
+    let connection_id = chosen.get("id").cloned().unwrap_or(Value::Null);
+
+    json!({
+        "authType": chosen.get("authType").cloned().unwrap_or(Value::Null),
+        "apiKey": chosen.get("apiKey").cloned().unwrap_or(Value::Null),
+        "accessToken": chosen.get("accessToken").cloned().unwrap_or(Value::Null),
+        "refreshToken": chosen.get("refreshToken").cloned().unwrap_or(Value::Null),
+        "idToken": chosen.get("idToken").cloned().unwrap_or(Value::Null),
+        "expiresAt": chosen.get("expiresAt").cloned().unwrap_or(Value::Null),
+        "expiresIn": chosen.get("expiresIn").cloned().unwrap_or(Value::Null),
+        "lastRefreshAt": chosen.get("lastRefreshAt").cloned().unwrap_or(Value::Null),
+        "projectId": chosen.get("projectId").cloned().unwrap_or(Value::Null),
+        "connectionName": connection_display_name(chosen),
+        "copilotToken": chosen.pointer("/providerSpecificData/copilotToken").cloned().unwrap_or(Value::Null),
+        "providerSpecificData": Value::Object(merged_psd),
+        "connectionId": connection_id,
+        "testStatus": chosen.get("testStatus").cloned().unwrap_or(Value::Null),
+        "lastError": chosen.get("lastError").cloned().unwrap_or(Value::Null),
+    })
 }
 
 #[cfg(test)]

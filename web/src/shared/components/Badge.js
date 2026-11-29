@@ -2,6 +2,8 @@
 
 import { cn } from "@/shared/utils/cn";
 
+import Icon from "@/shared/components/Icon";
+
 const variants = {
   default: "bg-surface-2 text-text-muted",
   primary: "bg-brand-500/10 text-brand-600 dark:text-brand-300",
@@ -47,7 +49,7 @@ export default function Badge({
           )}
         />
       )}
-      {icon && <span className="material-symbols-outlined text-[14px]">{icon}</span>}
+      {icon && <Icon name={icon} className="text-[14px]" />}
       {children}
     </span>
   );

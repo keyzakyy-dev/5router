@@ -1,6 +1,8 @@
 "use client";
 
 import { cn } from "@/shared/utils/cn";
+import Icon from "@/shared/components/Icon";
+
 import Button from "./Button";
 
 export default function Pagination({
@@ -83,7 +85,7 @@ export default function Pagination({
               disabled={currentPage === 1}
               className="w-9 px-0"
             >
-              <span className="material-symbols-outlined text-[18px]">chevron_left</span>
+              <Icon name="chevron_left" className="text-[18px]" />
             </Button>
 
             {pageNumbers[0] > 1 && (
@@ -140,7 +142,7 @@ export default function Pagination({
               disabled={currentPage === totalPages}
               className="w-9 px-0"
             >
-              <span className="material-symbols-outlined text-[18px]">chevron_right</span>
+              <Icon name="chevron_right" className="text-[18px]" />
             </Button>
           </div>
         )}

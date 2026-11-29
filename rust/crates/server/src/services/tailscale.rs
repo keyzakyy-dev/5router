@@ -171,6 +171,35 @@ pub async fn is_system_daemon_running(data_dir: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// `isCustomDaemonRunning()` — `tailscale --socket <custom> status --json`, with a
+/// `pgrep -x tailscaled` fallback, matching `src/lib/tunnel.js`.
+pub async fn is_custom_daemon_running(data_dir: &str) -> bool {
+    if ts_capture(data_dir, &["status", "--json"], PROBE_TIMEOUT_MS)
+        .await
+        .is_some()
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        let out = tokio::process::Command::new("pgrep")
+            .args(["-x", "tailscaled"])
+            .env("PATH", extended_path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .await;
+        if let Ok(out) = out {
+            return out.status.success();
+        }
+    }
+    false
+}
+
+/// `PROBE_TIMEOUT_MS`.
+const PROBE_TIMEOUT_MS: u64 = 1500;
+
 /// `isTailscaleRunningStrict()` — `funnel status --json` has an `AllowFunnel` entry.
 pub async fn is_running(data_dir: &str) -> bool {
     let Some(text) = ts_capture(data_dir, &["funnel", "status", "--json"], 1500).await else {

@@ -34,7 +34,7 @@ export default function NotFound({ title: placement = "last" }) {
     <div
       style={{
         fontFamily:
-          'system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji"',
+          '"Google Sans","Google Sans Fallback",system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji"',
         height: "100vh",
         textAlign: "center",
         display: "flex",

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Icon from "@/shared/components/Icon";
+
 import {
   AreaChart,
   Area,
@@ -105,7 +107,7 @@ export default function PxpipeClient() {
     <div className="space-y-6 p-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h2 className="text-lg font-semibold flex items-center gap-2">
-          <span className="material-symbols-outlined text-primary">image</span>
+          <Icon name="image" className="text-primary" />
           PXPIPE Dashboard
         </h2>
         <div className="flex items-center gap-2">

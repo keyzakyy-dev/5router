@@ -203,7 +203,26 @@ async fn patch_settings(State(state): State<Arc<AppState>>, body: axum::body::By
     }
 
     match db_repos::settings::update_settings(&state.db, &body, None) {
-        Ok(settings) => no_store(Json(settings_payload(&settings)).into_response()),
+        // PATCH answers the `safeSettings` shape: secrets and `oidcConfigured`
+        // only. The two env flags and `hasPassword` are GET-only additions
+        // (`settings/route.js:108-110` vs `:19-28`).
+        Ok(settings) => {
+            let mut out = settings.as_object().cloned().unwrap_or_default();
+            let secret = out.shift_remove("oidcClientSecret").unwrap_or(Value::Null);
+            out.shift_remove("password");
+            let has_value = |key: &str| {
+                out.get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            };
+            out.insert(
+                "oidcConfigured".into(),
+                Value::Bool(
+                    has_value("oidcIssuerUrl") && has_value("oidcClientId") && !secret.is_null(),
+                ),
+            );
+            no_store(Json(Value::Object(out)).into_response())
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": err.to_string()})),

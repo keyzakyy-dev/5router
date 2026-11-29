@@ -2,6 +2,8 @@
 
 import { cn } from "@/shared/utils/cn";
 
+import Icon from "@/shared/components/Icon";
+
 export default function SegmentedControl({
   options = [],
   value,
@@ -36,9 +38,7 @@ export default function SegmentedControl({
           )}
         >
           {option.icon && (
-            <span className="material-symbols-outlined text-[16px] mr-1.5">
-              {option.icon}
-            </span>
+            <Icon name={option.icon} className="text-[16px] mr-1.5" />
           )}
           {option.label}
         </button>

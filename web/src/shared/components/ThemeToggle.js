@@ -1,6 +1,8 @@
 "use client";
 
 import { useTheme } from "@/shared/hooks/useTheme";
+import Icon from "@/shared/components/Icon";
+
 import { cn } from "@/shared/utils/cn";
 
 export default function ThemeToggle({ className, variant = "default" }) {
@@ -29,14 +31,10 @@ export default function ThemeToggle({ className, variant = "default" }) {
       aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
       title={`Switch to ${isDark ? "light" : "dark"} mode`}
     >
-      <span
-        className={cn(
-          "material-symbols-outlined text-[22px]",
+      <Icon name={isDark ? "light_mode" : "dark_mode"} className={cn(
+          "text-[22px]",
           variant === "card" && "transition-transform duration-300 group-hover:rotate-12"
-        )}
-      >
-        {isDark ? "light_mode" : "dark_mode"}
-      </span>
+        )} />
     </button>
   );
 }

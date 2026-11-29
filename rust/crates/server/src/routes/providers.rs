@@ -30,7 +30,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -327,12 +327,15 @@ async fn create(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> 
         return err_json(StatusCode::BAD_REQUEST, "Invalid provider");
     }
     let substitute = ui::api_key_optional_with(&provider);
+    // `!!body.providerSpecificData?.[apiKeySubstitute]` — JS truthiness, so a
+    // falsy value (`0`, `false`, `""`, null) does not count as a substitute.
     let has_substitute = substitute
         .as_deref()
         .map(|f| {
             body.get("providerSpecificData")
                 .and_then(|p| p.get(f))
-                .is_some_and(|v| !v.is_null() && v != &Value::String(String::new()))
+                .map(db_repos::js_truthy)
+                .unwrap_or(false)
         })
         .unwrap_or(false);
     if api_key.is_empty() && provider != "ollama-local" && !has_substitute {
@@ -1286,6 +1289,29 @@ struct ProbeOutcome {
     refreshed: bool,
 }
 
+/// The `testApiKeyConnection` cases with a bespoke probe and **no** registry
+/// `validateUrl`: OpenAI (`testUtils.js:645`), Gemini (`:662`, key as query
+/// param), Deepgram (`:822`, `Token` header), Xiaomi MiMo Token Plan (`:891`).
+///
+/// `scheme` selects the auth header at the call site: `bearer`, `token`, or
+/// `none` (the key already rides the URL). `None` means the provider is not one
+/// of these; the registry `validateUrl` path then applies as before.
+fn explicit_stt_probe(provider: &str, secret: &str) -> Option<(String, &'static str)> {
+    match provider {
+        "openai" => Some(("https://api.openai.com/v1/models".to_string(), "bearer")),
+        "gemini" => Some((
+            format!("https://generativelanguage.googleapis.com/v1/models?key={secret}"),
+            "none",
+        )),
+        "deepgram" => Some(("https://api.deepgram.com/v1/projects".to_string(), "token")),
+        "xiaomi-tokenplan" => Some((
+            "https://token-plan-sgp.xiaomimimo.com/v1/models".to_string(),
+            "bearer",
+        )),
+        _ => None,
+    }
+}
+
 /// `testSingleConnection(id)` — probe the connection's validate URL with the
 /// stored credential and record the verdict on the connection.
 /// `probeBedrockCredentials(credentials, fetchFn)` — resolve, sign, then report.
@@ -1437,6 +1463,287 @@ async fn probe_connection(state: &Arc<AppState>, id: &str) -> ProbeOutcome {
             status_code: None,
             tested_at: None,
             refreshed: false,
+        };
+    }
+
+    // OpenAI-compatible / Anthropic-compatible nodes have no `validateUrl` in the
+    // registry; probe their own base URL like the source's `testApiKeyConnection`.
+    // (ADR parity: without this every compatible node's "Test" reported
+    // "Provider test not supported".)
+    if ui::is_openai_compatible(&provider) {
+        let base_url = conn
+            .get("providerSpecificData")
+            .and_then(|p| p.get("baseUrl"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .unwrap_or_default();
+        if base_url.is_empty() {
+            let now = db_repos::now_iso();
+            let _ = update_provider_connection(
+                &state.db,
+                id,
+                &json!({
+                    "testStatus": "error",
+                    "lastError": "Missing base URL",
+                    "lastErrorAt": now.clone(),
+                }),
+                &now,
+            );
+            return ProbeOutcome {
+                valid: false,
+                latency_ms: started.elapsed().as_millis() as u64,
+                error: Some("Missing base URL".into()),
+                diagnosis: None,
+                status_code: None,
+                tested_at: Some(now),
+                refreshed: false,
+            };
+        }
+        let secret = conn.get("apiKey").and_then(Value::as_str).unwrap_or("");
+        let url = format!("{base_url}/models");
+        let mut req = state
+            .http
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(10));
+        if !secret.is_empty() {
+            req = req.bearer_auth(secret);
+        }
+        return match req.send().await {
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let valid = r.status().is_success();
+                let error = if valid {
+                    None
+                } else {
+                    Some("Invalid API key or base URL".to_string())
+                };
+                let now = db_repos::now_iso();
+                let _ = update_provider_connection(
+                    &state.db,
+                    id,
+                    &json!({
+                        "testStatus": if valid { "active" } else { "error" },
+                        "lastError": error.clone(),
+                        "lastErrorAt": if valid { Value::Null } else { Value::String(now.clone()) },
+                    }),
+                    &now,
+                );
+                ProbeOutcome {
+                    valid,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error,
+                    diagnosis: None,
+                    status_code: Some(status),
+                    tested_at: Some(now),
+                    refreshed: false,
+                }
+            }
+            Err(e) => {
+                let message = describe_net_error(&e);
+                let now = db_repos::now_iso();
+                let _ = update_provider_connection(
+                    &state.db,
+                    id,
+                    &json!({
+                        "testStatus": "error",
+                        "lastError": message.clone(),
+                        "lastErrorAt": now.clone(),
+                    }),
+                    &now,
+                );
+                ProbeOutcome {
+                    valid: false,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error: Some(message),
+                    diagnosis: None,
+                    status_code: None,
+                    tested_at: Some(now),
+                    refreshed: false,
+                }
+            }
+        };
+    }
+
+    if ui::is_anthropic_compatible(&provider) {
+        let mut base_url = conn
+            .get("providerSpecificData")
+            .and_then(|p| p.get("baseUrl"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .unwrap_or_default();
+        if base_url.is_empty() {
+            let now = db_repos::now_iso();
+            let _ = update_provider_connection(
+                &state.db,
+                id,
+                &json!({
+                    "testStatus": "error",
+                    "lastError": "Missing base URL",
+                    "lastErrorAt": now.clone(),
+                }),
+                &now,
+            );
+            return ProbeOutcome {
+                valid: false,
+                latency_ms: started.elapsed().as_millis() as u64,
+                error: Some("Missing base URL".into()),
+                diagnosis: None,
+                status_code: None,
+                tested_at: Some(now),
+                refreshed: false,
+            };
+        }
+        if base_url.ends_with("/messages") {
+            base_url = base_url[..base_url.len() - 9]
+                .trim_end_matches('/')
+                .to_string();
+        }
+        let url = format!("{base_url}/v1/messages");
+        let secret = conn.get("apiKey").and_then(Value::as_str).unwrap_or("");
+        let default_model = conn
+            .get("defaultModel")
+            .and_then(Value::as_str)
+            .unwrap_or("claude-3-haiku-20240307");
+        let mut req = state
+            .http
+            .post(&url)
+            .timeout(std::time::Duration::from_secs(10));
+        if !secret.is_empty() {
+            req = req
+                .header("x-api-key", secret)
+                .header("anthropic-version", "2023-06-01")
+                .bearer_auth(secret);
+        }
+        let probe_body = json!({
+            "model": default_model,
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "test"}]
+        });
+        return match req.json(&probe_body).send().await {
+            Ok(r) => {
+                let status = r.status().as_u16();
+                // 400/529 still confirm the key is accepted; only 401/403 mean bad.
+                let valid = status != 401 && status != 403;
+                let error = if valid {
+                    None
+                } else {
+                    Some("Invalid API key or base URL".to_string())
+                };
+                let now = db_repos::now_iso();
+                let _ = update_provider_connection(
+                    &state.db,
+                    id,
+                    &json!({
+                        "testStatus": if valid { "active" } else { "error" },
+                        "lastError": error.clone(),
+                        "lastErrorAt": if valid { Value::Null } else { Value::String(now.clone()) },
+                    }),
+                    &now,
+                );
+                ProbeOutcome {
+                    valid,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error,
+                    diagnosis: None,
+                    status_code: Some(status),
+                    tested_at: Some(now),
+                    refreshed: false,
+                }
+            }
+            Err(e) => {
+                let message = describe_net_error(&e);
+                let now = db_repos::now_iso();
+                let _ = update_provider_connection(
+                    &state.db,
+                    id,
+                    &json!({
+                        "testStatus": "error",
+                        "lastError": message.clone(),
+                        "lastErrorAt": now.clone(),
+                    }),
+                    &now,
+                );
+                ProbeOutcome {
+                    valid: false,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error: Some(message),
+                    diagnosis: None,
+                    status_code: None,
+                    tested_at: Some(now),
+                    refreshed: false,
+                }
+            }
+        };
+    }
+
+    // Providers whose `testApiKeyConnection` case names its own probe endpoint —
+    // these have no registry `validateUrl`, so without this they answered
+    // "Provider test not supported" while the source tested them.
+    let secret = conn.get("apiKey").and_then(Value::as_str).unwrap_or("");
+    if let Some((url, scheme)) = explicit_stt_probe(&provider, secret) {
+        let mut req = state
+            .http
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(10));
+        req = match scheme {
+            "bearer" if !secret.is_empty() => req.bearer_auth(secret),
+            "token" if !secret.is_empty() => {
+                req.header(header::AUTHORIZATION, format!("Token {secret}"))
+            }
+            _ => req,
+        };
+        let now = db_repos::now_iso();
+        return match req.send().await {
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let valid = r.status().is_success();
+                let error = if valid {
+                    None
+                } else {
+                    Some("Invalid API key".to_string())
+                };
+                let _ = update_provider_connection(
+                    &state.db,
+                    id,
+                    &json!({
+                        "testStatus": if valid { "active" } else { "error" },
+                        "lastError": error,
+                        "lastErrorAt": if valid { Value::Null } else { Value::String(now.clone()) },
+                    }),
+                    &now,
+                );
+                ProbeOutcome {
+                    valid,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error,
+                    diagnosis: None,
+                    status_code: Some(status),
+                    tested_at: Some(now),
+                    refreshed: false,
+                }
+            }
+            Err(e) => {
+                let message = describe_net_error(&e);
+                let _ = update_provider_connection(
+                    &state.db,
+                    id,
+                    &json!({
+                        "testStatus": "error",
+                        "lastError": message.clone(),
+                        "lastErrorAt": now.clone(),
+                    }),
+                    &now,
+                );
+                ProbeOutcome {
+                    valid: false,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error: Some(message),
+                    diagnosis: None,
+                    status_code: None,
+                    tested_at: Some(now),
+                    refreshed: false,
+                }
+            }
         };
     }
 
@@ -2135,16 +2442,136 @@ async fn suggested_models(
 }
 
 async fn detail_models(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
-    match get_provider_connection_by_id(&state.db, &id) {
-        Ok(Some(conn)) => {
-            let provider = conn.get("provider").and_then(Value::as_str).unwrap_or("");
-            Json(json!({
-                "models": provider_models_core::provider_models(provider),
-            }))
-            .into_response()
+    let conn = match get_provider_connection_by_id(&state.db, &id) {
+        Ok(Some(conn)) => conn,
+        Ok(None) => return err_json(StatusCode::NOT_FOUND, "Connection not found"),
+        Err(_) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch models"),
+    };
+    let provider = conn.get("provider").and_then(Value::as_str).unwrap_or("");
+
+    if ui::is_openai_compatible(provider) {
+        let base_url = conn
+            .get("providerSpecificData")
+            .and_then(|p| p.get("baseUrl"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .unwrap_or_default();
+        if base_url.is_empty() {
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                "No base URL configured for OpenAI compatible provider",
+            );
         }
-        Ok(None) => err_json(StatusCode::NOT_FOUND, "Connection not found"),
-        Err(_) => err_json(StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch models"),
+        let secret = conn.get("apiKey").and_then(Value::as_str).unwrap_or("");
+        let url = format!("{base_url}/models");
+        let mut req = state
+            .http
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(10));
+        if !secret.is_empty() {
+            req = req.bearer_auth(secret);
+        }
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if !status.is_success() {
+                    return (
+                        status,
+                        Json(json!({
+                            "error": format!("Failed to fetch models: {}", status.as_u16())
+                        })),
+                    )
+                        .into_response();
+                }
+                let data = resp.json::<Value>().await.unwrap_or(Value::Null);
+                let models = data
+                    .get("data")
+                    .or_else(|| data.get("models"))
+                    .cloned()
+                    .unwrap_or_else(|| if data.is_array() { data } else { json!([]) });
+                Json(json!({
+                    "provider": provider,
+                    "connectionId": id,
+                    "models": models,
+                }))
+                .into_response()
+            }
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "error": format!("Failed to fetch models: {e}")
+                })),
+            )
+                .into_response(),
+        }
+    } else if ui::is_anthropic_compatible(provider) {
+        let mut base_url = conn
+            .get("providerSpecificData")
+            .and_then(|p| p.get("baseUrl"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .unwrap_or_default();
+        if base_url.is_empty() {
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                "No base URL configured for Anthropic compatible provider",
+            );
+        }
+        if base_url.ends_with("/messages") {
+            base_url = base_url[..base_url.len() - 9]
+                .trim_end_matches('/')
+                .to_string();
+        }
+        let url = format!("{base_url}/models");
+        let secret = conn.get("apiKey").and_then(Value::as_str).unwrap_or("");
+        let mut req = state
+            .http
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(10));
+        if !secret.is_empty() {
+            req = req
+                .header("x-api-key", secret)
+                .header("anthropic-version", "2023-06-01")
+                .bearer_auth(secret);
+        }
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if !status.is_success() {
+                    return (
+                        status,
+                        Json(json!({
+                            "error": format!("Failed to fetch models: {}", status.as_u16())
+                        })),
+                    )
+                        .into_response();
+                }
+                let data = resp.json::<Value>().await.unwrap_or(Value::Null);
+                let models = data
+                    .get("data")
+                    .or_else(|| data.get("models"))
+                    .cloned()
+                    .unwrap_or_else(|| if data.is_array() { data } else { json!([]) });
+                Json(json!({
+                    "provider": provider,
+                    "connectionId": id,
+                    "models": models,
+                }))
+                .into_response()
+            }
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "error": format!("Failed to fetch models: {e}")
+                })),
+            )
+                .into_response(),
+        }
+    } else {
+        Json(json!({
+            "models": provider_models_core::provider_models(provider),
+        }))
+        .into_response()
     }
 }
 
@@ -2359,6 +2786,63 @@ mod tests {
             "apiKey": "sk-secret", "accessToken": "tok", "refreshToken": "rt", "idToken": "it",
             "providerSpecificData": { "sessionToken": "s", "opendesignControlKey": "k", "baseUrl": "https://x" },
         })
+    }
+
+    #[test]
+    fn explicit_stt_probe_matches_the_source_cases() {
+        let (url, scheme) = explicit_stt_probe("openai", "k").unwrap();
+        assert_eq!(url, "https://api.openai.com/v1/models");
+        assert_eq!(scheme, "bearer");
+
+        let (url, scheme) = explicit_stt_probe("gemini", "gk").unwrap();
+        assert_eq!(
+            url,
+            "https://generativelanguage.googleapis.com/v1/models?key=gk"
+        );
+        assert_eq!(scheme, "none");
+
+        let (url, scheme) = explicit_stt_probe("deepgram", "dk").unwrap();
+        assert_eq!(url, "https://api.deepgram.com/v1/projects");
+        assert_eq!(scheme, "token");
+
+        let (url, scheme) = explicit_stt_probe("xiaomi-tokenplan", "xk").unwrap();
+        assert_eq!(url, "https://token-plan-sgp.xiaomimimo.com/v1/models");
+        assert_eq!(scheme, "bearer");
+
+        // A provider with a registry validateUrl stays outside this path.
+        assert!(explicit_stt_probe("groq", "k").is_none());
+        assert!(explicit_stt_probe("openrouter", "k").is_none());
+        // An empty secret still yields the URL (Gemini's `?key=` being empty is
+        // the source's own call — it does not refuse to test).
+        assert!(explicit_stt_probe("gemini", "").is_some());
+    }
+
+    /// `!!body.providerSpecificData?.[apiKeySubstitute]` is JS truthiness: a
+    /// falsy substitute does not satisfy the API-key requirement, so Bedrock with
+    /// `profile: ""` (or `false`) is still a 400.
+    #[test]
+    fn api_key_substitute_follows_js_truthiness() {
+        let truthy = |v: Value| db_repos::js_truthy(&v);
+        assert!(truthy(json!("my-profile")));
+        assert!(!truthy(json!("")));
+        assert!(!truthy(json!(0)));
+        assert!(!truthy(json!(false)));
+        assert!(!truthy(Value::Null));
+
+        // The substitute only counts when the declared field is present and truthy.
+        let declared = ui::api_key_optional_with("bedrock");
+        assert_eq!(declared.as_deref(), Some("profile"));
+        let body = json!({"providerSpecificData": {"profile": ""}});
+        let has = declared
+            .as_deref()
+            .map(|f| {
+                body.get("providerSpecificData")
+                    .and_then(|p| p.get(f))
+                    .map(db_repos::js_truthy)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        assert!(!has, "empty profile must not satisfy the key requirement");
     }
 
     #[test]

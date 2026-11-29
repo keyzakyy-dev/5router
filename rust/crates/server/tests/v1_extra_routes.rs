@@ -156,6 +156,45 @@ async fn a_capability_slug_filters_the_list() {
 }
 
 #[tokio::test]
+async fn image_slug_lists_connected_image_models_only() {
+    let state = server::test_support::state();
+    let key = create_key(&state);
+    db_repos::connections::create_provider_connection(
+        &state.db,
+        &json!({
+            "provider": "codex",
+            "name": "codex-mock",
+            "isActive": true,
+            "accessToken": "tok-mock",
+        }),
+        "2026-01-01T00:00:00.000Z",
+    )
+    .expect("codex connection");
+
+    let (status, img_list) = call(state.clone(), "GET", "/v1/models/image", &key, None).await;
+    assert_eq!(status, StatusCode::OK, "{img_list}");
+    let img_ids: Vec<&str> = img_list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(img_ids.contains(&"cx/gpt-image-2.5"), "{img_ids:?}");
+    assert!(!img_ids.contains(&"cx/gpt-6.2-sol"), "{img_ids:?}");
+
+    let (status, llm_list) = call(state, "GET", "/v1/models", &key, None).await;
+    assert_eq!(status, StatusCode::OK, "{llm_list}");
+    let llm_ids: Vec<&str> = llm_list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(llm_ids.contains(&"cx/gpt-6.2-sol"), "{llm_ids:?}");
+    assert!(!llm_ids.contains(&"cx/gpt-image-2.5"), "{llm_ids:?}");
+}
+
+#[tokio::test]
 async fn an_unknown_model_is_a_404_with_the_source_shape() {
     let state = server::test_support::state();
     let key = create_key(&state);
@@ -412,6 +451,45 @@ async fn every_new_route_answers_options_with_wildcard_cors() {
         assert_eq!(
             res.headers()
                 .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("*"),
+            "{uri}"
+        );
+    }
+}
+
+/// `v1/systemone/route.js:6-14` — the rewrite lands on the systemone route,
+/// whose preflight is 200 + `POST, OPTIONS`, not the shared `/v1` one.
+#[tokio::test]
+async fn systemone_preflight_matches_its_own_route() {
+    let state = server::test_support::state();
+    let app = server::app::router(state);
+    for uri in ["/v1/systemone", "/api/v1/systemone", "/v1/v1/systemone"] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri(uri)
+                    .extension(axum::extract::ConnectInfo::<SocketAddr>(
+                        "127.0.0.1:5000".parse().unwrap(),
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200, "{uri}");
+        assert_eq!(
+            res.headers()
+                .get("access-control-allow-methods")
+                .and_then(|v| v.to_str().ok()),
+            Some("POST, OPTIONS"),
+            "{uri}"
+        );
+        assert_eq!(
+            res.headers()
+                .get("access-control-allow-headers")
                 .and_then(|v| v.to_str().ok()),
             Some("*"),
             "{uri}"

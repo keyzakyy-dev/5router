@@ -2,11 +2,11 @@
   "name": "5router-web",
   "private": true,
   "type": "module",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 40404",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview --port 40404"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",
@@ -15,8 +15,8 @@
     "@dnd-kit/utilities": "3.2.2",
     "@monaco-editor/react": "4.7.0",
     "@xyflow/react": "12.12.1",
+    "lucide-react": "^1.83.0",
     "marked": "18.3.0",
-    "material-symbols": "0.44.12",
     "monaco-editor": "0.57.0",
     "prop-types": "15.8.1",
     "react": "19.2.4",
