@@ -120,9 +120,20 @@ async function buildCliPackage() {
   fs.mkdirSync(path.join(buildHomeDir, "AppData", "Roaming"), { recursive: true });
   fs.mkdirSync(path.join(buildHomeDir, "AppData", "Local"), { recursive: true });
 
-  // Step 0: Sync version from app/cli/package.json to app/package.json
-  console.log("0️⃣  Syncing version to app/package.json...");
-  const cliPkg = JSON.parse(fs.readFileSync(path.join(cliDir, "package.json"), "utf8"));
+  // Step 0: Sync cli/package.json's own pin fields from its version.
+  console.log("0️⃣  Syncing platform pins to cli/package.json version...");
+  const cliPkgPath = path.join(cliDir, "package.json");
+  const cliPkg = JSON.parse(fs.readFileSync(cliPkgPath, "utf8"));
+  // The five @keyzakyy/5router-<platform> packages are always released in lockstep
+  // with this one — verify-packages.js fails the release when they drift.
+  let pinsChanged = false;
+  const pins = cliPkg.optionalDependencies || {};
+  for (const dep of Object.keys(pins)) {
+    if (pins[dep] !== cliPkg.version) { pins[dep] = cliPkg.version; pinsChanged = true; }
+  }
+  if (pinsChanged) fs.writeFileSync(cliPkgPath, JSON.stringify(cliPkg, null, 2) + "\n");
+  console.log(`✅ Platform pins: ${cliPkg.version}\n`);
+
   const appPkgPath = path.join(appDir, "package.json");
   const appPkg = JSON.parse(fs.readFileSync(appPkgPath, "utf8"));
   if (appPkg.version !== cliPkg.version) {
